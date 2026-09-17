@@ -11,3 +11,6 @@ app:
     password: test-admin-password
   demo-seed:
     enabled: false
+  runtime:
+    isolated: true
+    production: false

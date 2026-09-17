@@ -1,7 +1,11 @@
 import { http } from './http'
 import type { DataResponse, TokenPayload, UserView } from '../types/api'
 
-export function register(payload: { username: string; password: string; nickname?: string }) {
+export function sendEmailCode(email: string) {
+  return http.post('/auth/email-code', { email })
+}
+
+export function register(payload: { username: string; email: string; password: string; emailCode: string; nickname?: string }) {
   return http.post<DataResponse<TokenPayload>>('/auth/register', payload)
 }
 

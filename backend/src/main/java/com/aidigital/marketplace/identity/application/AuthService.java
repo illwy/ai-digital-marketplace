@@ -37,6 +37,7 @@ public class AuthService {
     private final StringRedisTemplate redis;
     private final UserQueryService userQueryService;
     private final WalletService walletService;
+    private final EmailVerificationService emailVerificationService;
 
     public AuthService(
             UserMapper userMapper,
@@ -46,7 +47,7 @@ public class AuthService {
             JwtService jwtService,
             StringRedisTemplate redis,
             UserQueryService userQueryService,
-            WalletService walletService) {
+            WalletService walletService, EmailVerificationService emailVerificationService) {
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
@@ -55,16 +56,23 @@ public class AuthService {
         this.redis = redis;
         this.userQueryService = userQueryService;
         this.walletService = walletService;
+        this.emailVerificationService = emailVerificationService;
     }
 
     @Transactional
-    public TokenBundle register(String username, String password, String nickname) {
+    public TokenBundle register(String username, String email, String password, String emailCode, String nickname) {
+        email = EmailVerificationService.normalize(email);
+        emailVerificationService.assertValid(email, emailCode);
         UserEntity existing = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>().eq(UserEntity::getUsername, username));
         if (existing != null) {
             throw new ApiException(HttpStatus.CONFLICT, "USERNAME_TAKEN", "用户名已存在");
         }
+        if (userMapper.selectOne(new LambdaQueryWrapper<UserEntity>().eq(UserEntity::getEmail, email)) != null) {
+            throw new ApiException(HttpStatus.CONFLICT, "EMAIL_TAKEN", "邮箱已注册");
+        }
         UserEntity user = new UserEntity();
         user.setUsername(username);
+        user.setEmail(email);
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setNickname(nickname == null || nickname.isBlank() ? username : nickname);
         user.setStatus("ENABLED");
@@ -73,6 +81,7 @@ public class AuthService {
         userMapper.insert(user);
         assignRole(user.getId(), "USER");
         walletService.createForUser(user.getId());
+        emailVerificationService.consume(email);
         return issue(userQueryService.loadEnabled(user.getId()));
     }
 

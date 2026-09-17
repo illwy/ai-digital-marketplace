@@ -17,8 +17,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = payload.user
   }
 
-  async function register(username: string, password: string, nickname?: string): Promise<void> {
-    const { data } = await authApi.register({ username, password, nickname })
+  async function register(username: string, email: string, password: string, emailCode: string, nickname?: string): Promise<void> {
+    const { data } = await authApi.register({ username, email, password, emailCode, nickname })
     applyTokens(data.data)
   }
 

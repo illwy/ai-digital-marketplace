@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -65,11 +66,13 @@ class MarketplaceFlowTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private StringRedisTemplate redis;
+
     @Test
     void purchaseFlowLocksPaysDeliversAndExpires() throws Exception {
         String username = "b" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        JsonNode buyer = post("/api/v1/auth/register", null, Map.of(
-                "username", username, "password", "password123", "nickname", "buyer"));
+        JsonNode buyer = TestAccounts.register(rest, objectMapper, redis, username, "buyer");
         String buyerToken = buyer.path("data").path("accessToken").asText();
         assertThat(buyerToken).isNotBlank();
 

@@ -13,6 +13,11 @@ services:
       NODE_2SUI_WEB_PATH: ${NODE_2SUI_WEB_PATH:-/app/}
       NODE_2SUI_API_TOKEN: ${NODE_2SUI_API_TOKEN:-}
       NODE_SUBSCRIPTION_URL_TEMPLATE: ${NODE_SUBSCRIPTION_URL_TEMPLATE:-}
+      MAIL_HOST: ${MAIL_HOST:-smtp.qq.com}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
   nginx:
     ports: !override
       - "80:80"

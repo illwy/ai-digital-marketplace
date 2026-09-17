@@ -12,11 +12,11 @@ const route = useRoute()
 const loading = ref(false)
 const errorMessage = ref('')
 
-async function onSubmit(payload: { username: string; password: string; nickname: string }): Promise<void> {
+async function onSubmit(payload: { username: string; email: string; password: string; emailCode: string; nickname: string }): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   try {
-    await auth.register(payload.username, payload.password, payload.nickname || undefined)
+    await auth.register(payload.username, payload.email, payload.password, payload.emailCode, payload.nickname || undefined)
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
     await router.replace(redirect)
   } catch (error) {

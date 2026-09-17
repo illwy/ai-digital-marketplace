@@ -25,6 +25,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import com.aidigital.marketplace.TestAccounts;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -79,6 +82,9 @@ class NodeSubscriptionFlowTest {
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
+    private StringRedisTemplate redis;
+
+    @Autowired
     private NodeProvisioningService nodeProvisioningService;
 
     @Autowired
@@ -96,10 +102,7 @@ class NodeSubscriptionFlowTest {
                 });
 
         String buyerName = "n" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        JsonNode buyer = post(
-                "/api/v1/auth/register",
-                null,
-                Map.of("username", buyerName, "password", "password123", "nickname", "node-buyer"));
+        JsonNode buyer = TestAccounts.register(rest, objectMapper, redis, buyerName, "node-buyer");
         String buyerToken = buyer.path("data").path("accessToken").asText();
 
         JsonNode admin =
@@ -185,10 +188,7 @@ class NodeSubscriptionFlowTest {
         long subscriptionId = mine.path("data").get(0).path("id").asLong();
 
         String otherName = "o" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        JsonNode other = post(
-                "/api/v1/auth/register",
-                null,
-                Map.of("username", otherName, "password", "password123", "nickname", "other"));
+        JsonNode other = TestAccounts.register(rest, objectMapper, redis, otherName, "other");
         String otherToken = other.path("data").path("accessToken").asText();
         ResponseEntity<String> hidden =
                 exchange("/api/v1/node-subscriptions/" + subscriptionId, HttpMethod.GET, otherToken, null);

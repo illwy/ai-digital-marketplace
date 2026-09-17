@@ -12,6 +12,7 @@ public class UserEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String username;
+    private String email;
     private String passwordHash;
     private String nickname;
     private String status;
@@ -33,6 +34,10 @@ public class UserEntity {
     public void setUsername(String username) {
         this.username = username;
     }
+
+    public String getEmail() { return email; }
+
+    public void setEmail(String email) { this.email = email; }
 
     public String getPasswordHash() {
         return passwordHash;

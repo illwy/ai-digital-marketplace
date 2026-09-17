@@ -10,3 +10,7 @@ app:
     secret: ${JWT_SECRET:dev-local-jwt-secret-key-not-for-prod}
   admin:
     password: ${ADMIN_PASSWORD:dev-local-admin-password}
+
+  runtime:
+    isolated: ${APP_ISOLATED:true}
+    production: false
