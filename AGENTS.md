@@ -24,3 +24,9 @@
 - 第一版按 `docs/plans/v1-four-phase-execution.md` 执行：身份、商品库存、下单支付交付、后台运营
 - 后端持久层用 MyBatis Plus，不要用 JPA 模板
 - 表名用 `orders`；金额用整数分
+
+## 跨机器接手
+
+- 接手先读 `docs/AI_AGENT_HANDOFF.md`、`docs/PROJECT_STATUS.md`、`docs/BUGS_AND_REGRESSIONS.md`。
+- Mac mini 恢复步骤见 `docs/migration/MAC_MINI_MIGRATION.md`；不要假定 Windows 绝对路径在新机器可用。
+- `docs/operations/项目维护手册.md` 保留历史维护与部署事实；迁移检查不代表重新完成业务或生产验收。

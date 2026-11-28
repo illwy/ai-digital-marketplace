@@ -1,5 +1,7 @@
 # 钥市 · 数字商品自动交付平台
 
+> 文档入口：[项目文档索引](docs/文档索引.md)。当前仓库是一个 Vue 应用（用户端与管理端多布局）+ Spring Boot 模块化单体；不要按早期“两套 Vue 应用”的规划接手。
+
 打开 http://localhost:8088 可演示普通数字商品的货架、下单和交付。节点商品使用 `NODE_SUBSCRIPTION` 类型：付款成功后由后台任务调用 2S-UI API v2 开通，用户在「节点」页面获取订阅地址。普通卡密/文本商品仍使用原有虚拟库存流程。
 
 演示管理员见 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD`。支付渠道仍可使用 `SANDBOX` / 钱包做联调；真实支付宝配置按环境变量填写。
@@ -16,7 +18,7 @@
 ## 目录
 
 ```
-frontend/     用户端与后续后台将基于此 Vue 工程扩展
+frontend/     一个 Vue 3 应用，包含用户端与管理端布局
 backend/      Spring Boot API
 docker/       Compose 与 Nginx
 docs/         规划与架构
@@ -25,6 +27,8 @@ infra/        节点运维脚本与 systemd 单元
 
 开发前请阅读：
 
+- [项目维护手册：当前问题、功能进度与历史会话](docs/operations/项目维护手册.md)
+- [项目文档索引与事实基线](docs/文档索引.md)
 - [docs/项目规划.md](docs/项目规划.md)
 - [docs/architecture/v1-system-architecture.md](docs/architecture/v1-system-architecture.md)
 - [AGENTS.md](AGENTS.md)

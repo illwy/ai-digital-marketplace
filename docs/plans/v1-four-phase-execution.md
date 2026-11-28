@@ -1,7 +1,7 @@
 # 第一版四阶段执行计划
 
-状态：已落地（2026-08-21），可在 http://localhost:8088 验收  
-依据：`docs/architecture/v1-system-architecture.md`（已确认）  
+状态：历史实施计划（2026-08-21）；当时的本地验收入口，不代表当前环境或生产状态
+依据：`docs/architecture/v1-system-architecture.md`（架构基线）
 顺序：Phase 1 → 2 → 3 → 4，不并行改架构。  
 不做：购物车、优惠券、多商户、生产微信/支付宝进件、K8s、消息队列。
 
@@ -85,4 +85,4 @@
 
 - 网关：http://localhost:8088
 - API：http://localhost:8081
-- 默认管理员：`admin` / `admin123456`（仅开发）
+- 管理员凭据由本地环境变量提供；本文不记录默认密码。

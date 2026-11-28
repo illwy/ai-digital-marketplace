@@ -29,7 +29,7 @@ _Avoid_: 卡密, Stock, License, Asset
 _Avoid_: 在库, 预占, 出库
 
 **订单 (Order)**:
-一次购买意图。MVP 一单一件商品、一条库存项。
+一次购买意图。普通数字库存商品遵循 MVP 一单一件商品、一条库存项；节点订阅订单另有客户端和订阅发布生命周期。
 _Avoid_: 交易, Checkout, Cart, Purchase
 
 **订单项 (OrderItem)**:
@@ -49,8 +49,16 @@ _Avoid_: 账户, Balance, Account
 _Avoid_: Ledger entry, Bill
 
 **交付记录 (DeliveryRecord)**:
-订单支付成功后，把一条已售库存项展示给用户的记录。
+普通商品支付成功后，把一条已售库存项展示给用户的记录。节点订阅和生成任务使用各自的订阅/资产模型。
 _Avoid_: 发货单, Fulfillment, Shipment
+
+**节点订阅 (NodeSubscription)**:
+商城节点商品对应的用户节点权益、2S-UI 客户端映射、到期时间和订阅地址；配置写入由节点控制面负责，订阅发布由订阅网关负责。
+_Avoid_: 普通卡密, 流量账号
+
+**生成任务 (GenerationTask)**:
+图片或视频生成请求及其状态、Provider/模型快照、任务租约和媒体资产；当前结算为报价快照，不代表商城钱包已经扣款。
+_Avoid_: 支付订单, 即时扣款
 
 **售后单 (AfterSaleTicket)**:
 用户对已购订单发起的人工处理请求。

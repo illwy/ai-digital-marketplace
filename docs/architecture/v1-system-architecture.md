@@ -1,9 +1,11 @@
 # 第一版系统架构
 
-状态：**已确认**（2026-08-21）  
-依据：`AI数字商品自动售卖平台-初步规划与技术选型.md`  
-形态：模块化 Spring Boot 单体 + 两个 Vue 3 应用 + MySQL 8 + Redis  
-原则：无物流、自动交付、虚拟库存、后台运营驱动。不做微服务、消息队列、多商户。
+状态：**架构基线；已按当前仓库实现校正**（2026-11-15）
+依据：`docs/项目规划.md`、`docs/adr/` 与当前源码
+形态：模块化 Spring Boot 单体 + 一个包含用户端/管理端多布局的 Vue 3 应用 + MySQL 8 + Redis
+原则：无物流、自动交付、虚拟库存、后台运营驱动；核心交易 MVP 不引入独立消息队列和微服务。当前 generation 扩展使用 Redis Stream，Worker 仍嵌在后端进程内，不等于引入独立消息队列服务。
+
+早期 `docs/adr/0002-two-vue-apps.md` 只保留历史决策理由，已被 `docs/adr/0005-frontend-backend-docker-layout.md` 取代；当前实现不是两个独立 Vue 应用。
 
 领域用词见 `CONTEXT.md`。相关决策见 `docs/adr/`。
 
@@ -49,12 +51,14 @@
 | 公告中心 | 站点公告 | 前台列表、后台维护 | 不参与购买事务 |
 | 公共能力 | 统一错误体、分页、幂等、鉴权注解、限流 | 被各模块使用 | 无业务表 |
 
-节点商品补充约束：
+节点商品补充约束（2026-09-16 更新）：
 
-- `NODE_SUBSCRIPTION` 不占用 `virtual_inventory`，订单支付后进入 `PROVISIONING`。
-- `node_provision_job` 以 `(order_id, action)` 唯一约束支付回调幂等，后台任务最多重试 5 次。
-- `node_subscription` 保存用户与 2S-UI 客户端映射、到期时间和订阅地址；续费复用同一客户端。
+ - `NODE_SUBSCRIPTION` 每笔新购占用一条 `virtual_inventory` 座位（AVAILABLE→LOCKED→SOLD），下单锁定、支付确认售出、未支付超时释放；续费不占座位，售罄后仍可续费。
+ - `node_provision_job` 以 `(order_id, action)` 唯一约束支付回调幂等，后台任务最多重试 5 次；RUNNING 超 10 分钟可被回收重跑。
+ - `node_subscription` 保存用户与 2S-UI 客户端映射、区域（region）、到期时间和订阅地址；续费复用同一客户端，续期时间基于现有到期时间顺延。
+- 订单项保存套餐快照（时长/流量/设备数/控制面地址/区域）；历史订单缺快照时拒绝自动套用当前套餐。
 - 适配器只调用 2S-UI API v2，不直接改 2S-UI 数据库；普通商品仍走库存与 delivery_record。
+- 用户端流量用量从 2S-UI 实时读取当前周期 `up+down`；同步失败时只展示套餐上限，不伪造已用量。
 
 第一版约束：
 
@@ -66,11 +70,12 @@
 
 ## 2. 前后端目录结构
 
-两个前端应用、一个后端应用。实现阶段再脚手架，此处只定边界。
+一个前端应用、一个后端应用。用户端和管理端在同一 Vue 工程中使用不同布局与路由；这是当前实现边界，不代表两个独立构建产物。
 
 ```
 ai-digital-marketplace/
-  frontend/              Vue 3 + TS + Vite + Pinia + Vue Router + Element Plus
+  frontend/              一个 Vue 3 + TS + Vite + Pinia + Vue Router + Element Plus 应用
+    src/layouts/         ShopLayout、AdminLayout
     src/views/           页面（业务功能后续再加）
     src/stores/
     src/api/
@@ -84,6 +89,8 @@ ai-digital-marketplace/
       payment/
       wallet/
       delivery/
+      node/              节点套餐、客户端开通、订阅发布任务
+      generation/        图片/视频生成任务、Provider、媒体资产
       aftersale/
       cms/
       shared/
@@ -97,6 +104,8 @@ ai-digital-marketplace/
   CONTEXT.md
 ```
 
+上述是当前仓库的主要边界，不是完整类清单。除核心商城迁移外，当前迁移还包含节点订阅、生成、用户生命周期和交易一致性扩展；具体表结构以 `backend/src/main/resources/db/migration/` 为准。
+
 约定：
 
 - 用户端和管理端不共用页面组件，可共享 TypeScript 类型约定（字段名与枚举与 API 一致）。
@@ -105,9 +114,9 @@ ai-digital-marketplace/
 
 ---
 
-## 3. 数据库设计
+## 3. 核心 MVP 数据库设计
 
-MySQL 8，`utf8mb4` / `utf8mb4_0900_ai_ci`。主键 `BIGINT UNSIGNED` 自增。金额用整数分，不用小数。时间用 `DATETIME(3)`。状态用字符串常量，不用 MySQL ENUM。表名 `orders` 避开保留字 `order`。规划中的 `virtual_inventory` 作为库存表名。
+MySQL 8，`utf8mb4` / `utf8mb4_0900_ai_ci`。主键 `BIGINT UNSIGNED` 自增。金额用整数分，不用小数。时间用 `DATETIME(3)`。状态用字符串常量，不用 MySQL ENUM。表名 `orders` 避开保留字 `order`。规划中的 `virtual_inventory` 作为库存表名。本节描述核心商城模型；节点、生成、生命周期和一致性扩展以当前 Flyway 迁移为准。
 
 ### 3.1 用户与权限
 
@@ -434,4 +443,4 @@ SOLD 不可回到 AVAILABLE（售后第一版人工处理，不自动回库）�
 
 ## 第一版明确不做
 
-购物车、优惠券、会员等级、多商户、分销、自动续费、数据分析大盘、Kubernetes、独立消息队列、用户端 SSR。
+购物车、优惠券、会员等级、多商户、分销、自动续费、数据分析大盘、Kubernetes、独立消息队列服务、用户端 SSR。生成模块的 Redis Stream 是当前后端内嵌任务队列实现，不改变“未引入独立消息队列服务”的边界。
