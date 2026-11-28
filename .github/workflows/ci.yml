@@ -12,6 +12,7 @@ jobs:
       mysql:
         image: mysql:8.0
         env:
+          TZ: Asia/Shanghai
           MYSQL_ROOT_PASSWORD: rootpass
           MYSQL_DATABASE: marketplace
         ports:
@@ -41,11 +42,14 @@ jobs:
       - name: Run backend tests
         working-directory: backend
         env:
+          TZ: Asia/Shanghai
           MYSQL_HOST: 127.0.0.1
           MYSQL_PORT: "3307"
+          MYSQL_ROOT_USER: root
           MYSQL_ROOT_PASSWORD: rootpass
           REDIS_HOST: 127.0.0.1
           REDIS_PORT: "6379"
+          GENERATION_REDIS_INTEGRATION: "true"
         run: mvn -B test
 
   frontend:

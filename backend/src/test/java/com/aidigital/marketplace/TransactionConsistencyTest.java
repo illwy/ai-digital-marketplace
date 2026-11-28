@@ -52,10 +52,15 @@ class TransactionConsistencyTest {
     private static final String SCHEMA = "phase1_tx_" + UUID.randomUUID().toString().replace("-", "");
 
     private static String url(String schema) {
-        if (!"acceptance-mysql".equals(System.getenv("MYSQL_HOST"))) {
+        String host = System.getenv("MYSQL_HOST");
+        boolean ciLocalhost = "true".equalsIgnoreCase(System.getenv("CI"))
+                && ("127.0.0.1".equals(host) || "localhost".equals(host));
+        if (!"acceptance-mysql".equals(host) && !ciLocalhost) {
             throw new IllegalStateException("TransactionConsistencyTest requires acceptance-mysql");
         }
-        return "jdbc:mysql://acceptance-mysql:3306/" + schema
+        String rawPort = System.getenv("MYSQL_PORT");
+        String port = rawPort == null || rawPort.isBlank() ? "3306" : rawPort.trim();
+        return "jdbc:mysql://" + host + ":" + port + "/" + schema
                 + "?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai";
     }
 

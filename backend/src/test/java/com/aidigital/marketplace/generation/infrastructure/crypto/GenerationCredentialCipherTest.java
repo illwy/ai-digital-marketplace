@@ -3,6 +3,8 @@ package com.aidigital.marketplace.generation.infrastructure.crypto;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Base64;
+
 import org.junit.jupiter.api.Test;
 
 import com.aidigital.marketplace.shared.web.ApiException;
@@ -42,7 +44,9 @@ class GenerationCredentialCipherTest {
     void tamperOrWrongMasterDoesNotRevealPlaintext() {
         GenerationCredentialCipher cipher = new GenerationCredentialCipher(MASTER);
         String stored = cipher.encrypt(SECRET);
-        String tampered = stored.substring(0, stored.length() - 2) + (stored.endsWith("A") ? "B" : "A");
+        byte[] raw = Base64.getDecoder().decode(stored.substring("enc:v1:".length()));
+        raw[raw.length - 1] ^= 0x01;
+        String tampered = "enc:v1:" + Base64.getEncoder().encodeToString(raw);
 
         assertThatThrownBy(() -> cipher.decrypt(tampered))
                 .isInstanceOf(ApiException.class)
