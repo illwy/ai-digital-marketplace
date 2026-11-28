@@ -1,14 +1,9 @@
 package com.aidigital.marketplace.shared.storage;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,14 +26,14 @@ public class UploadController {
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("png", "jpg", "jpeg", "webp", "gif");
     private static final long MAX_SIZE_BYTES = 5L * 1024 * 1024;
 
-    private final Path uploadDir;
+    private final PublicUploadStorage storage;
 
-    public UploadController(@Value("${app.upload.dir}") String uploadDir) {
-        this.uploadDir = Path.of(uploadDir);
+    public UploadController(PublicUploadStorage storage) {
+        this.storage = storage;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public DataResponse<Map<String, String>> upload(@RequestParam("file") MultipartFile file) throws IOException {
+    public DataResponse<Map<String, String>> upload(@RequestParam("file") MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "UPLOAD_EMPTY", "请选择要上传的图片");
         }
@@ -55,10 +50,17 @@ public class UploadController {
                     HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UPLOAD_TYPE_UNSUPPORTED", "仅支持上传图片文件");
         }
 
-        String stored = UUID.randomUUID().toString().replace("-", "") + "." + extension;
-        Files.createDirectories(uploadDir);
-        file.transferTo(uploadDir.resolve(stored).toFile());
-        return new DataResponse<>(Map.of("url", "/api/v1/uploads/" + stored));
+        try {
+            String url = storage.storeAdminImage(file.getBytes(), extension);
+            return new DataResponse<>(Map.of("url", url));
+        } catch (PublicUploadException ex) {
+            HttpStatus status = "PUBLIC_UPLOAD_FAILED".equals(ex.getCode())
+                    ? HttpStatus.INTERNAL_SERVER_ERROR
+                    : HttpStatus.BAD_REQUEST;
+            throw new ApiException(status, ex.getCode(), ex.getMessage());
+        } catch (java.io.IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "PUBLIC_UPLOAD_FAILED", "无法保存上传文件");
+        }
     }
 
     private String extensionOf(String originalFilename) {

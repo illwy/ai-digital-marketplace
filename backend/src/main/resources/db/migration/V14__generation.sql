@@ -1,0 +1,97 @@
+-- Generation module: self-hosted image/video jobs.
+-- Additive only; does not alter orders or other confirmed core tables.
+
+CREATE TABLE generation_provider (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    adapter_code VARCHAR(32) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    base_url VARCHAR(512) NOT NULL,
+    auth_type VARCHAR(32) NOT NULL,
+    auth_header_name VARCHAR(64) NULL,
+    auth_query_name VARCHAR(64) NULL,
+    credential_env_name VARCHAR(128) NULL,
+    submit_path VARCHAR(256) NOT NULL,
+    submit_method VARCHAR(8) NOT NULL DEFAULT 'POST',
+    query_path VARCHAR(256) NULL,
+    query_method VARCHAR(8) NULL,
+    cancel_path VARCHAR(256) NULL,
+    cancel_method VARCHAR(8) NULL,
+    execution_mode VARCHAR(16) NOT NULL,
+    request_template_json TEXT NULL,
+    response_mapping_json TEXT NULL,
+    extra_config_json TEXT NULL,
+    timeout_ms INT NOT NULL DEFAULT 30000,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_generation_provider_code (code),
+    KEY idx_generation_provider_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE generation_model (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    provider_id BIGINT UNSIGNED NOT NULL,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    media_type VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    price_fen INT NOT NULL DEFAULT 0,
+    max_prompt_length INT NOT NULL DEFAULT 4000,
+    default_params_json TEXT NULL,
+    extra_config_json TEXT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_generation_model_provider_code (provider_id, code),
+    KEY idx_generation_model_status_type (status, media_type),
+    KEY idx_generation_model_provider (provider_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE generation_task (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    task_no VARCHAR(32) NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    provider_id BIGINT UNSIGNED NOT NULL,
+    model_id BIGINT UNSIGNED NOT NULL,
+    media_type VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    prompt TEXT NOT NULL,
+    negative_prompt TEXT NULL,
+    params_json TEXT NULL,
+    quoted_price_fen INT NOT NULL DEFAULT 0,
+    settlement_status VARCHAR(16) NOT NULL DEFAULT 'UNSETTLED',
+    provider_task_id VARCHAR(128) NULL,
+    provider_status VARCHAR(64) NULL,
+    extras_json TEXT NULL,
+    error_code VARCHAR(64) NULL,
+    error_message VARCHAR(1000) NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    lease_owner VARCHAR(64) NULL,
+    lease_until DATETIME(3) NULL,
+    next_run_at DATETIME(3) NULL,
+    started_at DATETIME(3) NULL,
+    finished_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_generation_task_no (task_no),
+    KEY idx_generation_task_user_created (user_id, created_at),
+    KEY idx_generation_task_status_next (status, next_run_at),
+    KEY idx_generation_task_lease (status, lease_until),
+    KEY idx_generation_task_provider_remote (provider_id, provider_task_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE generation_asset (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    task_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    media_type VARCHAR(16) NOT NULL,
+    url VARCHAR(1024) NOT NULL,
+    mime_type VARCHAR(128) NULL,
+    width INT NULL,
+    height INT NULL,
+    duration_ms INT NULL,
+    extras_json TEXT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_generation_asset_task (task_id),
+    KEY idx_generation_asset_user_created (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
