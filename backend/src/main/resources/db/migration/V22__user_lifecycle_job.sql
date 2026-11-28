@@ -1,0 +1,20 @@
+CREATE TABLE user_lifecycle_job (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    desired_status VARCHAR(16) NOT NULL,
+    desired_version BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    next_run_at DATETIME(3) NOT NULL,
+    last_error VARCHAR(1000) NULL,
+    applied_version BIGINT UNSIGNED NULL,
+    publication_version BIGINT UNSIGNED NULL,
+    lease_owner VARCHAR(128) NULL,
+    lease_token VARCHAR(64) NULL,
+    lease_until DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uk_user_lifecycle_user (user_id),
+    KEY idx_user_lifecycle_due (status, next_run_at),
+    KEY idx_user_lifecycle_lease (status, lease_until)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

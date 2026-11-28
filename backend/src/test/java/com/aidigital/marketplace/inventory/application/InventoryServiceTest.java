@@ -52,6 +52,59 @@ class InventoryServiceTest {
     }
 
     @Test
+    void importRejectsDuplicateLinesInSameBatch() {
+        InventoryImportRequest request = new InventoryImportRequest(9L, List.of("CODE-1", " CODE-1 "), "x");
+        assertThatThrownBy(() -> inventoryService.importItems(request))
+                .isInstanceOf(ApiException.class)
+                .extracting(ex -> ((ApiException) ex).getCode())
+                .isEqualTo("INVENTORY_DUPLICATE_CONTENT");
+    }
+
+    @Test
+    void importRejectsExistingContentForSameProduct() {
+        when(inventoryMapper.selectCount(any())).thenReturn(1L);
+        InventoryImportRequest request = new InventoryImportRequest(9L, List.of("CODE-1"), "x");
+        assertThatThrownBy(() -> inventoryService.importItems(request))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException api = (ApiException) ex;
+                    assertThat(api.getCode()).isEqualTo("INVENTORY_DUPLICATE_CONTENT");
+                    assertThat(api.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                });
+    }
+
+    @Test
+    void importPersistsContentHash() {
+        when(inventoryMapper.selectCount(any())).thenReturn(0L);
+        when(inventoryMapper.insert(any(InventoryEntity.class))).thenAnswer(invocation -> {
+            InventoryEntity item = invocation.getArgument(0);
+            item.setId(11L);
+            return 1;
+        });
+
+        var created = inventoryService.importItems(new InventoryImportRequest(9L, List.of("  CODE-1  "), "batch"));
+
+        assertThat(created).hasSize(1);
+        org.mockito.ArgumentCaptor<InventoryEntity> captor =
+                org.mockito.ArgumentCaptor.forClass(InventoryEntity.class);
+        verify(inventoryMapper).insert(captor.capture());
+        assertThat(captor.getValue().getContent()).isEqualTo("CODE-1");
+        assertThat(captor.getValue().getContentHash()).isEqualTo(InventoryContentHasher.hash("CODE-1"));
+    }
+
+    @Test
+    void importMapsDuplicateKeyToConflict() {
+        when(inventoryMapper.selectCount(any())).thenReturn(0L);
+        when(inventoryMapper.insert(any(InventoryEntity.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+
+        assertThatThrownBy(() -> inventoryService.importItems(new InventoryImportRequest(9L, List.of("CODE-1"), "x")))
+                .isInstanceOf(ApiException.class)
+                .extracting(ex -> ((ApiException) ex).getCode())
+                .isEqualTo("INVENTORY_DUPLICATE_CONTENT");
+    }
+
+    @Test
     void lockOneFailsWhenEmpty() {
         when(inventoryMapper.selectOneAvailableForUpdate(3L)).thenReturn(null);
         assertThatThrownBy(() -> inventoryService.lockOne(3L, 10L))

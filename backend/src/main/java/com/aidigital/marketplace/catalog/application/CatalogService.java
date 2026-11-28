@@ -16,6 +16,7 @@ import com.aidigital.marketplace.catalog.infrastructure.entity.ProductEntity;
 import com.aidigital.marketplace.catalog.infrastructure.mapper.CategoryMapper;
 import com.aidigital.marketplace.catalog.infrastructure.mapper.ProductMapper;
 import com.aidigital.marketplace.inventory.application.InventoryService;
+import com.aidigital.marketplace.node.application.NodePlanService;
 import com.aidigital.marketplace.shared.web.ApiException;
 import com.aidigital.marketplace.shared.web.ListResponse;
 import com.aidigital.marketplace.shared.web.PageQuery;
@@ -29,12 +30,17 @@ public class CatalogService {
     private final CategoryMapper categoryMapper;
     private final ProductMapper productMapper;
     private final InventoryService inventoryService;
+    private final NodePlanService nodePlanService;
 
     public CatalogService(
-            CategoryMapper categoryMapper, ProductMapper productMapper, InventoryService inventoryService) {
+            CategoryMapper categoryMapper,
+            ProductMapper productMapper,
+            InventoryService inventoryService,
+            NodePlanService nodePlanService) {
         this.categoryMapper = categoryMapper;
         this.productMapper = productMapper;
         this.inventoryService = inventoryService;
+        this.nodePlanService = nodePlanService;
     }
 
     public List<CategoryView> listEnabledCategories() {
@@ -151,15 +157,32 @@ public class CatalogService {
                 .eq(status != null && !status.isBlank(), ProductEntity::getStatus, status)
                 .orderByDesc(ProductEntity::getId);
         Page<ProductEntity> result = productMapper.selectPage(mp, query);
-        List<ProductView> items = result.getRecords().stream().map(this::toView).toList();
+        java.util.Set<Long> enabledNodeIds = nodePlanService.findEnabledProductIds(
+                result.getRecords().stream()
+                        .filter(entity -> "NODE_SUBSCRIPTION".equals(entity.getDeliveryType()))
+                        .map(ProductEntity::getId)
+                        .toList());
+        List<ProductView> items = result.getRecords().stream()
+                .map(entity -> toView(entity, enabledNodeIds))
+                .toList();
         return new ListResponse<>(
                 items, Pagination.of((int) result.getCurrent(), (int) result.getSize(), result.getTotal()));
     }
 
     private ProductView toView(ProductEntity entity) {
-        long available = "NODE_SUBSCRIPTION".equals(entity.getDeliveryType())
-                ? 1
-                : inventoryService.countAvailable(entity.getId());
+        return toView(entity, null);
+    }
+
+    private ProductView toView(ProductEntity entity, java.util.Set<Long> enabledNodeIds) {
+        long available;
+        if ("NODE_SUBSCRIPTION".equals(entity.getDeliveryType())) {
+            boolean enabled = enabledNodeIds != null
+                    ? enabledNodeIds.contains(entity.getId())
+                    : nodePlanService.isEnabled(entity.getId());
+            available = enabled ? inventoryService.countAvailable(entity.getId()) : 0;
+        } else {
+            available = inventoryService.countAvailable(entity.getId());
+        }
         return ProductView.from(entity, available);
     }
 

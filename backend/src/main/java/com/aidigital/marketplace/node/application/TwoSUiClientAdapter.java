@@ -1,6 +1,7 @@
 package com.aidigital.marketplace.node.application;
 
 import java.net.URI;
+import java.net.InetAddress;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import com.aidigital.marketplace.node.config.NodeProperties;
 import com.aidigital.marketplace.node.infrastructure.entity.NodeProductPlanEntity;
@@ -32,12 +34,22 @@ public class TwoSUiClientAdapter {
 
     private final ObjectMapper objectMapper;
     private final NodeProperties properties;
+    private final ControlPlaneUrlValidator controlPlaneUrlValidator;
     private final HttpClient httpClient;
 
-    public TwoSUiClientAdapter(ObjectMapper objectMapper, NodeProperties properties) {
+    @Autowired
+    public TwoSUiClientAdapter(
+            ObjectMapper objectMapper,
+            NodeProperties properties,
+            ControlPlaneUrlValidator controlPlaneUrlValidator) {
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.controlPlaneUrlValidator = controlPlaneUrlValidator;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+    }
+
+    TwoSUiClientAdapter(ObjectMapper objectMapper, NodeProperties properties) {
+        this(objectMapper, properties, new ControlPlaneUrlValidator(properties, false, InetAddress::getAllByName));
     }
 
     public RemoteClient provision(
@@ -50,11 +62,17 @@ public class TwoSUiClientAdapter {
         if (!properties.isEnabled() || properties.getApiToken().isBlank()) {
             throw new NodeProviderException("2S-UI adapter is not configured");
         }
-        JsonNode remote = existing == null || existing.getProviderClientId() == null
-                ? null
-                : getClient(plan, existing.getProviderClientId());
+        // Validate the immutable order snapshot before any remote lookup. A
+        // malformed snapshot is a local configuration error, not a panel outage.
+        parseInboundIds(plan.getInboundIdsJson());
+        JsonNode remote = existing != null && existing.getProviderClientId() != null
+                ? getClient(plan, existing.getProviderClientId())
+                : null;
         if (existing != null && existing.getProviderClientId() != null && remote == null) {
             throw new NodeProviderException("2S-UI client is missing");
+        }
+        if (remote == null) {
+            remote = findByName(plan, clientName);
         }
 
         Map<String, Object> payload = remote == null
@@ -107,6 +125,31 @@ public class TwoSUiClientAdapter {
         Map<String, Object> payload = objectMapper.convertValue(remote, new TypeReference<Map<String, Object>>() {});
         payload.put("enable", false);
         saveClient(plan, "edit", payload);
+    }
+
+    /**
+     * One panel round-trip for current-cycle upload/download. Callers must not
+     * treat a missing entry as zero usage.
+     */
+    public ClientUsageIndex listUsage(NodeProductPlanEntity plan) {
+        if (!properties.isEnabled() || properties.getApiToken().isBlank()) {
+            return ClientUsageIndex.empty();
+        }
+        JsonNode root = get(plan, "apiv2/clients");
+        Map<Long, ClientUsage> byId = new LinkedHashMap<>();
+        Map<String, ClientUsage> byName = new LinkedHashMap<>();
+        for (JsonNode node : unwrapObject(root)) {
+            long id = node.path("id").asLong(0);
+            String name = node.path("name").asText("");
+            ClientUsage usage = new ClientUsage(node.path("up").asLong(0), node.path("down").asLong(0));
+            if (id > 0) {
+                byId.put(id, usage);
+            }
+            if (!name.isBlank()) {
+                byName.put(name, usage);
+            }
+        }
+        return new ClientUsageIndex(byId, byName);
     }
 
     private JsonNode getClient(NodeProductPlanEntity plan, Long id) {
@@ -192,6 +235,7 @@ public class TwoSUiClientAdapter {
     }
 
     private String absoluteUrl(NodeProductPlanEntity plan, String suffix) {
+        controlPlaneUrlValidator.assertSafeControlPlaneUrl(plan.getApiBaseUrl());
         String base = plan.getApiBaseUrl();
         if (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
@@ -297,6 +341,39 @@ public class TwoSUiClientAdapter {
     }
 
     public record RemoteClient(Long id, String name, String linksJson, String primaryUri) {}
+
+    public record ClientUsage(long uploadBytes, long downloadBytes) {
+        public long usedBytes() {
+            return uploadBytes + downloadBytes;
+        }
+    }
+
+    public static final class ClientUsageIndex {
+        private final Map<Long, ClientUsage> byId;
+        private final Map<String, ClientUsage> byName;
+
+        public ClientUsageIndex(Map<Long, ClientUsage> byId, Map<String, ClientUsage> byName) {
+            this.byId = byId == null ? Map.of() : Map.copyOf(byId);
+            this.byName = byName == null ? Map.of() : Map.copyOf(byName);
+        }
+
+        public static ClientUsageIndex empty() {
+            return new ClientUsageIndex(Map.of(), Map.of());
+        }
+
+        public ClientUsage find(Long providerClientId, String clientName) {
+            if (providerClientId != null) {
+                ClientUsage byIdMatch = byId.get(providerClientId);
+                if (byIdMatch != null) {
+                    return byIdMatch;
+                }
+            }
+            if (clientName != null && !clientName.isBlank()) {
+                return byName.get(clientName);
+            }
+            return null;
+        }
+    }
 
     public static class NodeProviderException extends RuntimeException {
         public NodeProviderException(String message) { super(message); }

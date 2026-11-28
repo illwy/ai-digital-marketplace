@@ -10,6 +10,9 @@ public class NodeProperties {
     private String webPath = "/app/";
     private String apiToken = "";
     private String subscriptionUrlTemplate = "";
+    private boolean httpsOnly = false;
+    private boolean allowPrivateAddresses = false;
+    private String allowedHosts = "panel.k8izuh.com";
 
     public boolean isEnabled() {
         return enabled;
@@ -43,9 +46,35 @@ public class NodeProperties {
         this.apiToken = apiToken;
     }
 
-    public String getSubscriptionUrlTemplate() { return subscriptionUrlTemplate; }
+    public String getSubscriptionUrlTemplate() {
+        return subscriptionUrlTemplate;
+    }
 
     public void setSubscriptionUrlTemplate(String subscriptionUrlTemplate) {
         this.subscriptionUrlTemplate = subscriptionUrlTemplate;
+    }
+
+    public boolean isHttpsOnly() {
+        return httpsOnly;
+    }
+
+    public void setHttpsOnly(boolean httpsOnly) {
+        this.httpsOnly = httpsOnly;
+    }
+
+    public boolean isAllowPrivateAddresses() {
+        return allowPrivateAddresses;
+    }
+
+    public void setAllowPrivateAddresses(boolean allowPrivateAddresses) {
+        this.allowPrivateAddresses = allowPrivateAddresses;
+    }
+
+    public String getAllowedHosts() {
+        return allowedHosts;
+    }
+
+    public void setAllowedHosts(String allowedHosts) {
+        this.allowedHosts = allowedHosts;
     }
 }

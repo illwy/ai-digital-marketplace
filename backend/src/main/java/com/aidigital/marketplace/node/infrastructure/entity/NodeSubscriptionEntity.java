@@ -17,7 +17,11 @@ public class NodeSubscriptionEntity {
     private Long providerClientId;
     private Long trafficBytes;
     private Integer deviceLimit;
+    private String region;
     private LocalDateTime expiresAt;
+    private String apiBaseUrl;
+    private String webPath;
+    private String inboundIdsJson;
     private String subscriptionUrl;
     private String clashConfig;
     private String status;
@@ -41,8 +45,16 @@ public class NodeSubscriptionEntity {
     public void setTrafficBytes(Long trafficBytes) { this.trafficBytes = trafficBytes; }
     public Integer getDeviceLimit() { return deviceLimit; }
     public void setDeviceLimit(Integer deviceLimit) { this.deviceLimit = deviceLimit; }
+    public String getRegion() { return region; }
+    public void setRegion(String region) { this.region = region; }
     public LocalDateTime getExpiresAt() { return expiresAt; }
     public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
+    public String getApiBaseUrl() { return apiBaseUrl; }
+    public void setApiBaseUrl(String apiBaseUrl) { this.apiBaseUrl = apiBaseUrl; }
+    public String getWebPath() { return webPath; }
+    public void setWebPath(String webPath) { this.webPath = webPath; }
+    public String getInboundIdsJson() { return inboundIdsJson; }
+    public void setInboundIdsJson(String inboundIdsJson) { this.inboundIdsJson = inboundIdsJson; }
     public String getSubscriptionUrl() { return subscriptionUrl; }
     public void setSubscriptionUrl(String subscriptionUrl) { this.subscriptionUrl = subscriptionUrl; }
     public String getClashConfig() { return clashConfig; }

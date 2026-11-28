@@ -60,6 +60,9 @@ public class GlobalExceptionHandler {
     }
 
     private String formatField(FieldError error) {
+        if ("apiKey".equals(error.getField())) {
+            return "apiKey: 无效";
+        }
         return error.getField() + ": " + error.getDefaultMessage();
     }
 }

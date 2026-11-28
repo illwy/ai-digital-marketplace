@@ -66,7 +66,7 @@ public class DeliveryService {
     }
 
     public ListResponse<DeliveryView> listAdmin(Long orderId, int page, int pageSize) {
-        return list(null, orderId, false, page, pageSize);
+        return list(null, orderId, true, page, pageSize);
     }
 
     public DeliveryView getMine(Long userId, Long id) {

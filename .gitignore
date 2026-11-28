@@ -63,3 +63,6 @@ infra/**/cloudflare.ini
 infra/**/id_*
 examples/nodes/node-secrets.json
 examples/nodes/users.json
+
+# Local one-off scripts. They may read production .env and must not be committed.
+.tmp-*

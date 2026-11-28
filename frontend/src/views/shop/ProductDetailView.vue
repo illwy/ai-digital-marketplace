@@ -100,7 +100,7 @@ watch(productId, load)
       <p class="detail-price font-mono">{{ formatFen(product.priceFen) }}</p>
 
         <p v-if="!soldOut" class="detail-meta">
-          <span class="detail-stock-dot"></span>{{ product.deliveryType === 'NODE_SUBSCRIPTION' ? '在线开通 · 支付后自动交付' : `现货 ${product.availableCount} 件 · 一单一件` }}
+          <span class="detail-stock-dot"></span>{{ product.deliveryType === 'NODE_SUBSCRIPTION' ? `在线开通 · 剩余 ${product.availableCount} 个名额` : `现货 ${product.availableCount} 件 · 一单一件` }}
       </p>
       <p v-else class="detail-sold-out">售罄，请等待补货</p>
 

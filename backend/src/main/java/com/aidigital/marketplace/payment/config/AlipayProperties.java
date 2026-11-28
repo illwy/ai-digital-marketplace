@@ -27,7 +27,7 @@ public class AlipayProperties {
     }
 
     public String returnUrl(Long orderId) {
-        return trimSlash(returnUrlBase) + "/orders/" + orderId + "?from=alipay";
+        return trimSlash(returnUrlBase) + "/orders/" + orderId + "/pay?from=alipay";
     }
 
     private static boolean isBlank(String value) {

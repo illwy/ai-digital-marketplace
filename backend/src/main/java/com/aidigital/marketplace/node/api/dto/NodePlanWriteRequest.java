@@ -12,4 +12,5 @@ public record NodePlanWriteRequest(
         @NotNull @Min(0) Long trafficBytes,
         @NotNull @Min(1) Integer durationDays,
         @NotNull @Min(0) Integer deviceLimit,
+        String region,
         @NotNull Boolean enabled) {}

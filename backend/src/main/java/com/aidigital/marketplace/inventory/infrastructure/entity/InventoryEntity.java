@@ -13,6 +13,7 @@ public class InventoryEntity {
     private Long id;
     private Long productId;
     private String content;
+    private String contentHash;
     private String status;
     private Long orderId;
     private LocalDateTime lockedAt;
@@ -47,6 +48,14 @@ public class InventoryEntity {
 
     public String getStatus() {
         return status;
+    }
+
+    public String getContentHash() {
+        return contentHash;
+    }
+
+    public void setContentHash(String contentHash) {
+        this.contentHash = contentHash;
     }
 
     public void setStatus(String status) {

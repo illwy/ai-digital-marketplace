@@ -4,15 +4,19 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.aidigital.marketplace.catalog.application.CatalogService;
 import com.aidigital.marketplace.catalog.infrastructure.entity.ProductEntity;
 import com.aidigital.marketplace.inventory.application.InventoryService;
 import com.aidigital.marketplace.inventory.infrastructure.entity.InventoryEntity;
+import com.aidigital.marketplace.node.application.NodePlanService;
+import com.aidigital.marketplace.node.infrastructure.entity.NodeProductPlanEntity;
 import com.aidigital.marketplace.order.api.dto.OrderView;
 import com.aidigital.marketplace.order.infrastructure.entity.OrderEntity;
 import com.aidigital.marketplace.order.infrastructure.entity.OrderItemEntity;
@@ -33,33 +37,47 @@ public class OrderService {
     private final OrderItemMapper orderItemMapper;
     private final CatalogService catalogService;
     private final InventoryService inventoryService;
+    private final NodePlanService nodePlanService;
 
     public OrderService(
             OrderMapper orderMapper,
             OrderItemMapper orderItemMapper,
             CatalogService catalogService,
-            InventoryService inventoryService) {
+            InventoryService inventoryService,
+            NodePlanService nodePlanService) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.catalogService = catalogService;
         this.inventoryService = inventoryService;
+        this.nodePlanService = nodePlanService;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderView create(Long userId, Long productId) {
+        return create(userId, productId, true);
+    }
+
+    /**
+     * Renewal orders reuse the product plan but must not consume sale stock.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderView createRenewal(Long userId, Long productId) {
+        return create(userId, productId, false);
+    }
+
+    private OrderView create(Long userId, Long productId, boolean lockInventory) {
         ProductEntity product = catalogService.requireOnSale(productId);
-        OrderEntity pending = orderMapper.findPendingByUserAndProduct(userId, productId);
+        OrderEntity pending = orderMapper.lockPendingByUserAndProduct(userId, productId);
         if (pending != null) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "ORDER_PENDING",
-                    "该商品已有未支付订单",
-                    Map.of("orderId", pending.getId()));
+            throw pendingConflict(pending);
         }
+        boolean nodeProduct = "NODE_SUBSCRIPTION".equals(product.getDeliveryType());
+        NodeProductPlanEntity nodePlan = nodeProduct ? nodePlanService.requireEnabled(productId) : null;
         LocalDateTime now = LocalDateTime.now();
         OrderEntity order = new OrderEntity();
         order.setOrderNo(BizNos.next("ORD"));
         order.setUserId(userId);
+        order.setProductId(product.getId());
         order.setAmountFen(product.getPriceFen());
         order.setPayStatus("PENDING");
         order.setDeliveryStatus("WAITING");
@@ -67,7 +85,7 @@ public class OrderService {
         order.setExpireAt(now.plusMinutes(15));
         order.setCreatedAt(now);
         order.setUpdatedAt(now);
-        orderMapper.insert(order);
+        insertPendingOrder(order);
 
         OrderItemEntity item = new OrderItemEntity();
         item.setOrderId(order.getId());
@@ -75,9 +93,19 @@ public class OrderService {
         item.setProductName(product.getName());
         item.setPriceFen(product.getPriceFen());
         item.setQuantity(1);
+        item.setDeliveryType(product.getDeliveryType());
+        if (nodePlan != null) {
+            item.setNodeDurationDays(nodePlan.getDurationDays());
+            item.setNodeTrafficBytes(nodePlan.getTrafficBytes());
+            item.setNodeDeviceLimit(nodePlan.getDeviceLimit());
+            item.setNodeApiBaseUrl(nodePlan.getApiBaseUrl());
+            item.setNodeWebPath(nodePlan.getWebPath());
+            item.setNodeInboundIdsJson(nodePlan.getInboundIdsJson());
+            item.setNodeRegion(nodePlan.getRegion());
+        }
         orderItemMapper.insert(item);
 
-        if (!"NODE_SUBSCRIPTION".equals(product.getDeliveryType())) {
+        if (lockInventory) {
             InventoryEntity locked = inventoryService.lockOne(productId, order.getId());
             order.setInventoryId(locked.getId());
             order.setUpdatedAt(LocalDateTime.now());
@@ -86,8 +114,40 @@ public class OrderService {
         return toView(order, item);
     }
 
+    private void insertPendingOrder(OrderEntity order) {
+        try {
+            orderMapper.insert(order);
+        } catch (DuplicateKeyException ex) {
+            if (!causedByUnique(ex, "uk_orders_pending_user_product")) {
+                throw ex;
+            }
+            throw pendingConflict(
+                    orderMapper.findPendingByUserAndProduct(order.getUserId(), order.getProductId()));
+        }
+    }
+
+    private static ApiException pendingConflict(OrderEntity pending) {
+        if (pending == null || pending.getId() == null) {
+            return new ApiException(HttpStatus.CONFLICT, "ORDER_PENDING", "该商品已有未支付订单");
+        }
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                "ORDER_PENDING",
+                "该商品已有未支付订单",
+                Map.of("orderId", pending.getId()));
+    }
+
+    private static boolean causedByUnique(DuplicateKeyException ex, String constraint) {
+        Throwable cause = ex.getMostSpecificCause();
+        String message = cause == null ? ex.getMessage() : cause.getMessage();
+        return message != null && message.contains(constraint);
+    }
+
     public boolean isNodeSubscription(OrderEntity order) {
         OrderItemEntity item = requireItem(order.getId());
+        if (item.getDeliveryType() != null && !item.getDeliveryType().isBlank()) {
+            return "NODE_SUBSCRIPTION".equals(item.getDeliveryType());
+        }
         ProductEntity product = catalogService.requireAny(item.getProductId());
         return "NODE_SUBSCRIPTION".equals(product.getDeliveryType());
     }
@@ -122,31 +182,48 @@ public class OrderService {
         return order;
     }
 
+    public OrderEntity lockById(Long id) {
+        OrderEntity order = orderMapper.selectByIdForUpdate(id);
+        if (order == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "订单不存在");
+        }
+        return order;
+    }
+
     @Transactional
     public OrderView cancel(Long id, Long actorUserId, boolean admin, String terminalStatus) {
-        OrderEntity order = require(id);
+        OrderEntity order = lockById(id);
         if (!admin && !order.getUserId().equals(actorUserId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "订单不存在");
         }
         if (!"PENDING".equals(order.getPayStatus())) {
             throw new ApiException(HttpStatus.CONFLICT, "ORDER_NOT_PENDING", "只能关闭未支付订单");
         }
-        order.setPayStatus(terminalStatus);
-        order.setUpdatedAt(LocalDateTime.now());
-        orderMapper.updateById(order);
+        if (orderMapper.casPayStatus(id, "PENDING", terminalStatus) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "ORDER_NOT_PENDING", "只能关闭未支付订单");
+        }
         if (order.getInventoryId() != null) {
             inventoryService.release(order.getInventoryId(), order.getId());
         }
-        return toView(order, requireItem(order.getId()));
+        return toView(require(id), requireItem(id));
+    }
+
+    @Transactional
+    public boolean markPaidFromPending(Long orderId, String deliveryStatus) {
+        LocalDateTime paidAt = LocalDateTime.now();
+        return orderMapper.casMarkPaid(orderId, "PENDING", "PAID", deliveryStatus, paidAt) == 1;
+    }
+
+    @Transactional
+    public void markDelivered(Long orderId, String deliveryStatus) {
+        orderMapper.casDeliveryStatus(orderId, deliveryStatus);
     }
 
     @Transactional
     public void markPaidAndDeliver(OrderEntity order, String deliveryStatus) {
-        order.setPayStatus("PAID");
-        order.setPaidAt(LocalDateTime.now());
-        order.setDeliveryStatus(deliveryStatus);
-        order.setUpdatedAt(LocalDateTime.now());
-        orderMapper.updateById(order);
+        if (!markPaidFromPending(order.getId(), deliveryStatus)) {
+            markDelivered(order.getId(), deliveryStatus);
+        }
     }
 
     @Transactional
@@ -172,12 +249,9 @@ public class OrderService {
                 .eq(OrderEntity::getPayStatus, "PENDING")
                 .lt(OrderEntity::getExpireAt, LocalDateTime.now()));
         for (OrderEntity order : due) {
-            if (!"PENDING".equals(order.getPayStatus())) {
+            if (orderMapper.casPayStatus(order.getId(), "PENDING", "EXPIRED") != 1) {
                 continue;
             }
-            order.setPayStatus("EXPIRED");
-            order.setUpdatedAt(LocalDateTime.now());
-            orderMapper.updateById(order);
             if (order.getInventoryId() != null) {
                 inventoryService.release(order.getInventoryId(), order.getId());
             }
@@ -186,7 +260,6 @@ public class OrderService {
 
     private ListResponse<OrderView> list(
             Long userId, String payStatus, String deliveryStatus, String orderNo, int page, int pageSize) {
-        // 条件参数必须先归一化：MyBatis Plus 的条件布尔值不短路取值表达式
         String normalizedOrderNo = orderNo == null ? "" : orderNo.trim();
         Page<OrderEntity> mp = PageQuery.of(page, pageSize);
         LambdaQueryWrapper<OrderEntity> query = new LambdaQueryWrapper<OrderEntity>()

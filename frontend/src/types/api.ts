@@ -117,10 +117,14 @@ export interface NodeSubscriptionView {
   clientName: string
   trafficBytes: number
   deviceLimit: number
+  region: string
   expiresAt: string
   subscriptionUrl: string
   clashConfig: string
   status: string
+  usedBytes?: number | null
+  uploadBytes?: number | null
+  downloadBytes?: number | null
 }
 
 export interface AdminNodeSubscriptionView {
@@ -129,9 +133,23 @@ export interface AdminNodeSubscriptionView {
   productId: number
   username: string
   clientName: string
+  region: string
   expiresAt: string
   subscriptionUrl: string
   status: string
+}
+
+export interface NodeProvisionJobView {
+  id: number
+  orderId: number
+  userId: number
+  productId: number
+  action: string
+  status: string
+  attempts: number
+  nextRunAt: string
+  lastError: string
+  updatedAt: string
 }
 
 export interface WalletView {
@@ -184,4 +202,153 @@ export interface AdminOverviewView {
   paidOrderCount: number
   openAfterSaleCount: number
   enabledAnnouncementCount: number
+}
+
+export interface GenerationModelView {
+  id: number
+  providerId: number
+  providerName: string
+  code: string
+  name: string
+  mediaType: string
+  status: string
+  priceFen: number
+  maxPromptLength: number
+  scope?: 'GLOBAL' | 'USER'
+  ownerUserId?: number | null
+  adapterCode?: GenerationAdapterCode | null
+  sub2Platform?: 'openai' | 'grok' | null
+}
+
+export type GenerationAuthType = 'NONE' | 'BEARER' | 'HEADER' | 'QUERY'
+export type GenerationAdapterCode = 'GENERIC_HTTP' | 'SUB2API_MEDIA'
+export type GenerationMediaType = 'IMAGE' | 'VIDEO'
+
+export interface GenerationProviderView {
+  id: number
+  code: string
+  name: string
+  adapterCode: GenerationAdapterCode
+  status: 'ENABLED' | 'DISABLED'
+  baseUrl: string
+  authType: GenerationAuthType
+  authHeaderName: string | null
+  authQueryName: string | null
+  credentialEnvName: string | null
+  credentialConfigured: boolean
+  submitPath: string
+  submitMethod: 'GET' | 'POST' | 'PUT' | 'PATCH'
+  queryPath: string | null
+  queryMethod: 'GET' | 'POST' | 'PUT' | 'PATCH' | null
+  cancelPath: string | null
+  cancelMethod: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | null
+  executionMode: 'SYNC' | 'ASYNC'
+  timeoutMs: number
+  sub2Platform: 'openai' | 'grok' | null
+}
+
+export interface GenerationProviderWritePayload {
+  code: string
+  name: string
+  adapterCode: GenerationAdapterCode
+  status: 'ENABLED' | 'DISABLED'
+  baseUrl: string
+  authType: GenerationAuthType
+  authHeaderName?: string
+  authQueryName?: string
+  credentialEnvName?: string
+  apiKey?: string
+  submitPath: string
+  submitMethod: 'GET' | 'POST' | 'PUT' | 'PATCH'
+  queryPath?: string
+  queryMethod?: 'GET' | 'POST' | 'PUT' | 'PATCH'
+  cancelPath?: string
+  cancelMethod?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  executionMode: 'SYNC' | 'ASYNC'
+  requestTemplateJson?: string
+  responseMappingJson?: string
+  extraConfigJson?: string
+  timeoutMs?: number
+}
+
+export interface UserGenerationProviderView {
+  id: number
+  name: string
+  adapterCode: GenerationAdapterCode
+  sub2Platform: 'openai' | 'grok' | null
+  baseUrl: string
+  authType: GenerationAuthType
+  authHeaderName: string | null
+  authQueryName: string | null
+  credentialConfigured: boolean
+  updatedAt?: string | null
+}
+
+export interface UserGenerationProviderWritePayload {
+  name: string
+  adapterCode: GenerationAdapterCode
+  platform?: 'openai' | 'grok'
+  baseUrl: string
+  authType: GenerationAuthType
+  authHeaderName?: string
+  authQueryName?: string
+  apiKey?: string
+}
+
+export interface GenerationModelWritePayload {
+  providerId: number
+  code: string
+  name: string
+  mediaType: GenerationMediaType
+  status: 'ENABLED' | 'DISABLED'
+  priceFen: number
+  maxPromptLength?: number
+  defaultParamsJson?: string
+  extraConfigJson?: string
+}
+
+export interface GenerationDiscoveredModel {
+  code: string
+  mediaType: GenerationMediaType | 'UNKNOWN'
+  displayName?: string | null
+}
+
+export interface UserGenerationModelView extends GenerationModelView {
+  scope: 'USER'
+}
+
+export interface GenerationAssetView {
+  id: number
+  mediaType: string
+  url: string
+  mimeType: string | null
+  width: number | null
+  height: number | null
+  durationMs: number | null
+  createdAt: string
+}
+
+export interface GenerationTaskView {
+  id: number
+  taskNo: string
+  modelId: number
+  modelName: string
+  mediaType: string
+  status: string
+  prompt: string
+  negativePrompt: string | null
+  quotedPriceFen: number
+  settlementStatus: string
+  errorCode: string | null
+  errorMessage: string | null
+  assets: GenerationAssetView[]
+  createdAt: string
+  updatedAt: string
+  finishedAt: string | null
+  paramsJson?: string | null
+}
+
+export interface UploadedReferenceImageView {
+  url: string
+  mimeType: string
 }

@@ -23,11 +23,24 @@ public interface InventoryMapper extends BaseMapper<InventoryEntity> {
 
     @Update(
             """
-            UPDATE virtual_inventory
-            SET status = 'AVAILABLE', order_id = NULL, locked_at = NULL, updated_at = NOW(3)
-            WHERE id = #{id} AND status = 'LOCKED' AND order_id = #{orderId}
+            UPDATE virtual_inventory AS item
+            LEFT JOIN virtual_inventory AS peer
+                ON peer.product_id = item.product_id
+                AND peer.id <> item.id
+                AND peer.status IN ('AVAILABLE', 'LOCKED', 'SOLD')
+                AND LOWER(SHA2(TRIM(peer.content), 256)) = LOWER(SHA2(TRIM(item.content), 256))
+            SET item.status = CASE
+                    WHEN item.content_hash <> LOWER(SHA2(TRIM(item.content), 256))
+                        OR peer.id IS NOT NULL THEN 'INVALID'
+                    ELSE 'AVAILABLE'
+                END,
+                item.order_id = NULL, item.locked_at = NULL, item.updated_at = NOW(3)
+            WHERE item.id = #{id} AND item.status = 'LOCKED' AND item.order_id = #{orderId}
             """)
     int releaseLock(@Param("id") Long id, @Param("orderId") Long orderId);
+
+    @Update("UPDATE virtual_inventory SET status = 'INVALID', updated_at = NOW(3) WHERE id = #{id} AND status = 'AVAILABLE'")
+    int invalidateAvailable(@Param("id") Long id);
 
     @Update(
             """

@@ -9,7 +9,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @ConfigurationPropertiesScan
-@MapperScan("com.aidigital.marketplace")
+@MapperScan(basePackages = "com.aidigital.marketplace", markerInterface = com.baomidou.mybatisplus.core.mapper.BaseMapper.class)
 @EnableScheduling
 public class MarketplaceApplication {
 

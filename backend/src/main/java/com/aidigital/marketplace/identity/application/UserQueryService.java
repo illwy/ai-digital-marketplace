@@ -33,4 +33,12 @@ public class UserQueryService {
         List<String> roles = userRoleMapper.findRoleCodesByUserId(userId);
         return new AuthUser(user.getId(), user.getUsername(), user.getPasswordHash(), user.getNickname(), true, roles);
     }
+
+    public java.util.Map<Long, String> findUsernames(java.util.Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        return userMapper.selectBatchIds(userIds).stream()
+                .collect(java.util.stream.Collectors.toMap(UserEntity::getId, UserEntity::getUsername));
+    }
 }

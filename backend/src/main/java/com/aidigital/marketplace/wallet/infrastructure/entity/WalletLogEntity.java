@@ -19,6 +19,9 @@ public class WalletLogEntity {
     private String type;
     private String bizNo;
     private String remark;
+    private Long operatorUserId;
+    private String source;
+    private String idempotencyKey;
     private LocalDateTime createdAt;
 
     public Long getId() {
@@ -91,6 +94,30 @@ public class WalletLogEntity {
 
     public void setRemark(String remark) {
         this.remark = remark;
+    }
+
+    public Long getOperatorUserId() {
+        return operatorUserId;
+    }
+
+    public void setOperatorUserId(Long operatorUserId) {
+        this.operatorUserId = operatorUserId;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
     public LocalDateTime getCreatedAt() {

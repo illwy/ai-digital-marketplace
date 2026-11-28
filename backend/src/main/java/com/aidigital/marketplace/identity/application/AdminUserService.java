@@ -23,10 +23,15 @@ public class AdminUserService {
 
     private final UserMapper userMapper;
     private final UserRoleMapper userRoleMapper;
+    private final UserLifecycleJobService lifecycleJobs;
 
-    public AdminUserService(UserMapper userMapper, UserRoleMapper userRoleMapper) {
+    public AdminUserService(
+            UserMapper userMapper,
+            UserRoleMapper userRoleMapper,
+            UserLifecycleJobService lifecycleJobs) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
+        this.lifecycleJobs = lifecycleJobs;
     }
 
     public ListResponse<AdminUserView> list(String username, String status, int page, int pageSize) {
@@ -43,7 +48,12 @@ public class AdminUserService {
 
     @Transactional
     public AdminUserView updateStatus(Long id, String status) {
-        UserEntity user = userMapper.selectById(id);
+        if (!"ENABLED".equals(status) && !"DISABLED".equals(status)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "USER_STATUS_INVALID", "用户状态无效");
+        }
+        UserEntity user = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
+                .eq(UserEntity::getId, id)
+                .last("FOR UPDATE"));
         if (user == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "用户不存在");
         }
@@ -51,9 +61,13 @@ public class AdminUserService {
         if (roles.contains("ADMIN") && "DISABLED".equals(status)) {
             throw new ApiException(HttpStatus.CONFLICT, "ADMIN_CANNOT_DISABLE", "不能禁用管理员");
         }
+        if (status.equals(user.getStatus())) {
+            return toView(user);
+        }
         user.setStatus(status);
         user.setUpdatedAt(LocalDateTime.now());
         userMapper.updateById(user);
+        lifecycleJobs.enqueue(id, status);
         return toView(user);
     }
 

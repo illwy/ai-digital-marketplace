@@ -5,7 +5,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { motion } from 'motion-v'
 import CardSecretPanel from '../../components/shop/CardSecretPanel.vue'
 import FoilBadge from '../../components/shop/FoilBadge.vue'
-import { cancelOrder, createAfterSale, fetchDeliveries, fetchOrder, payOrder, sandboxTopup } from '../../api/shop'
+import { cancelOrder, createAfterSale, fetchDeliveries, fetchOrder, fetchPayChannels, payOrder, sandboxTopup } from '../../api/shop'
 import { readApiError } from '../../api/http'
 import { useWalletStore } from '../../stores/wallet'
 import { deliveryStatusLabel, orderAftersaleLabel, payStatusLabel } from '../../utils/labels'
@@ -23,6 +23,7 @@ const errorMessage = ref('')
 const paying = ref(false)
 const loading = ref(false)
 const reason = ref('')
+const sandboxEnabled = ref(false)
 
 const orderId = computed(() => Number(route.params.id))
 const canPay = computed(() => order.value?.payStatus === 'PENDING')
@@ -48,6 +49,12 @@ async function load(): Promise<void> {
       delivery.value = data.data[0] ?? null
     }
     await walletStore.refresh()
+    try {
+      const channels = await fetchPayChannels()
+      sandboxEnabled.value = Boolean(channels.data.data.sandboxEnabled)
+    } catch {
+      sandboxEnabled.value = false
+    }
   } catch (error) {
     errorMessage.value = readApiError(error).message
     order.value = null
@@ -187,9 +194,9 @@ watch(order, tick, { immediate: true })
       <el-button type="primary" size="large" class="pay-main" @click="router.push(`/orders/${order.id}/pay`)">
         支付宝付款
       </el-button>
-      <el-button size="large" :loading="paying" @click="pay('SANDBOX')">演示出卡</el-button>
+      <el-button v-if="sandboxEnabled" size="large" :loading="paying" @click="pay('SANDBOX')">演示出卡</el-button>
       <el-button size="large" :loading="paying" @click="pay('WALLET')">钱包支付</el-button>
-      <el-button size="large" @click="topup">钱包充值 ¥10</el-button>
+      <el-button v-if="sandboxEnabled" size="large" @click="topup">钱包充值 ¥10</el-button>
       <el-button size="large" text @click="onCancel">取消订单</el-button>
     </div>
     <RouterLink

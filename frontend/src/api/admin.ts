@@ -1,4 +1,4 @@
-import { http } from './http'
+import { http, newIdempotencyKey } from './http'
 import type {
   AdminOverviewView,
   AdminUserView,
@@ -14,10 +14,19 @@ import type {
   ProductView,
   WalletView,
   AdminNodeSubscriptionView,
+  NodeProvisionJobView,
 } from '../types/api'
 
 export function fetchAdminNodeSubscriptions(params: { username?: string; status?: string } = {}) {
   return http.get<DataResponse<AdminNodeSubscriptionView[]>>('/admin/node/subscriptions', { params })
+}
+
+export function fetchAdminNodeJobs(params: { status?: string } = {}) {
+  return http.get<DataResponse<NodeProvisionJobView[]>>('/admin/node/jobs', { params })
+}
+
+export function retryAdminNodeJob(id: number) {
+  return http.post<DataResponse<NodeProvisionJobView>>('/admin/node/jobs/' + id + '/retry')
 }
 
 export function fetchAdminOverview() {
@@ -40,8 +49,12 @@ export function updateUserStatus(id: number, status: 'ENABLED' | 'DISABLED') {
   return http.post<DataResponse<AdminUserView>>(`/admin/users/${id}/status`, { status })
 }
 
-export function creditUserWallet(id: number, amountFen: number) {
-  return http.post<DataResponse<WalletView>>(`/admin/users/${id}/wallet-credits`, { amountFen })
+export function creditUserWallet(id: number, amountFen: number, idempotencyKey = newIdempotencyKey()) {
+  return http.post<DataResponse<WalletView>>(
+    `/admin/users/${id}/wallet-credits`,
+    { amountFen },
+    { headers: { 'Idempotency-Key': idempotencyKey } },
+  )
 }
 
 export function fetchAdminCategories() {

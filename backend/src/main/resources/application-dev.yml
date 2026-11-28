@@ -14,3 +14,6 @@ app:
   runtime:
     isolated: ${APP_ISOLATED:true}
     production: false
+  generation:
+    https-only: false
+    credential-encryption-key: ${GENERATION_CREDENTIAL_ENCRYPTION_KEY:dev-only-generation-credential-key-not-for-prod}

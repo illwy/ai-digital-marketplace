@@ -6,8 +6,10 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.HttpStatus;
 
 import com.aidigital.marketplace.payment.application.PaymentService;
+import com.aidigital.marketplace.shared.web.ApiException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -34,6 +36,6 @@ public class PaymentNotifyController {
 
     @PostMapping("/wechat")
     public String wechat() {
-        return "SUCCESS";
+        throw new ApiException(HttpStatus.NOT_IMPLEMENTED, "WECHAT_PAYMENT_NOT_ENABLED", "微信支付尚未启用");
     }
 }

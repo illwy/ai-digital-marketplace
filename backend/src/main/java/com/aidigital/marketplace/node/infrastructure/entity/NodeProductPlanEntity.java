@@ -15,6 +15,7 @@ public class NodeProductPlanEntity {
     private Long trafficBytes;
     private Integer durationDays;
     private Integer deviceLimit;
+    private String region;
     private Boolean enabled;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -33,6 +34,8 @@ public class NodeProductPlanEntity {
     public void setDurationDays(Integer durationDays) { this.durationDays = durationDays; }
     public Integer getDeviceLimit() { return deviceLimit; }
     public void setDeviceLimit(Integer deviceLimit) { this.deviceLimit = deviceLimit; }
+    public String getRegion() { return region; }
+    public void setRegion(String region) { this.region = region; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
     public LocalDateTime getCreatedAt() { return createdAt; }

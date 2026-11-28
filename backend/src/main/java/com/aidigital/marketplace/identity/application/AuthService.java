@@ -115,11 +115,10 @@ public class AuthService {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN", "刷新令牌无效");
         }
         String jti = claims.getId();
-        String stored = redis.opsForValue().get(REFRESH_KEY_PREFIX + jti);
+        String stored = redis.opsForValue().getAndDelete(REFRESH_KEY_PREFIX + jti);
         if (stored == null) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN", "刷新令牌已失效");
         }
-        redis.delete(REFRESH_KEY_PREFIX + jti);
         Long userId = Long.valueOf(claims.getSubject());
         return issue(userQueryService.loadEnabled(userId));
     }

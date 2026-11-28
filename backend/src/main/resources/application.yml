@@ -48,7 +48,7 @@ management:
         include: health,info
   endpoint:
     health:
-      show-details: always
+      show-details: never
   health:
     redis:
       enabled: true
@@ -71,6 +71,10 @@ app:
   runtime:
     isolated: ${APP_ISOLATED:false}
     production: ${APP_PRODUCTION:false}
+  payment:
+    sandbox-enabled: ${PAYMENT_SANDBOX_ENABLED:false}
+  wallet:
+    sandbox-credits-enabled: ${WALLET_SANDBOX_CREDITS_ENABLED:false}
   login:
     max-attempts: 10
     window-seconds: 600
@@ -89,6 +93,32 @@ app:
     api-base-url: ${NODE_2SUI_API_BASE_URL:}
     web-path: ${NODE_2SUI_WEB_PATH:/app/}
     api-token: ${NODE_2SUI_API_TOKEN:}
-    subscription-url-template: ${NODE_SUBSCRIPTION_URL_TEMPLATE:https://sub.k8izuh.com/sub/{clientName}}
+    subscription-url-template: "${NODE_SUBSCRIPTION_URL_TEMPLATE:}"
+    allowed-hosts: ${NODE_ALLOWED_HOSTS:panel.k8izuh.com}
+    https-only: ${NODE_HTTPS_ONLY:false}
+    allow-private-addresses: ${NODE_ALLOW_PRIVATE_ADDRESSES:false}
+  subscription-gateway:
+    enabled: ${SUBSCRIPTION_GATEWAY_ENABLED:false}
+    base-url: ${SUBSCRIPTION_GATEWAY_BASE_URL:https://sub.k8izuh.com}
+    internal-token: ${SUBSCRIPTION_GATEWAY_INTERNAL_TOKEN:}
   mail:
     from: ${MAIL_FROM:}
+  generation:
+    worker-enabled: ${GENERATION_WORKER_ENABLED:false}
+    stream-key: ${GENERATION_STREAM_KEY:generation:tasks}
+    consumer-group: ${GENERATION_CONSUMER_GROUP:generation-workers}
+    consumer-name: ${GENERATION_CONSUMER_NAME:api-1}
+    https-only: ${GENERATION_HTTPS_ONLY:true}
+    allow-private-addresses: ${GENERATION_ALLOW_PRIVATE_ADDRESSES:false}
+    http-timeout-ms: ${GENERATION_HTTP_TIMEOUT_MS:30000}
+    max-raw-json-chars: ${GENERATION_MAX_RAW_JSON_CHARS:32768}
+    max-media-response-chars: ${GENERATION_MAX_MEDIA_RESPONSE_CHARS:29360128}
+    lease-timeout-seconds: ${GENERATION_LEASE_TIMEOUT_SECONDS:180}
+    poll-interval-ms: ${GENERATION_POLL_INTERVAL_MS:3000}
+    reclaim-enabled: ${GENERATION_RECLAIM_ENABLED:false}
+    reclaim-interval-ms: ${GENERATION_RECLAIM_INTERVAL_MS:15000}
+    reclaim-min-idle-ms: ${GENERATION_RECLAIM_MIN_IDLE_MS:60000}
+    reclaim-batch-size: ${GENERATION_RECLAIM_BATCH_SIZE:16}
+    max-deliveries: ${GENERATION_MAX_DELIVERIES:5}
+    credential-encryption-key: ${GENERATION_CREDENTIAL_ENCRYPTION_KEY:}
+    public-asset-base-url: ${GENERATION_PUBLIC_ASSET_BASE_URL:}

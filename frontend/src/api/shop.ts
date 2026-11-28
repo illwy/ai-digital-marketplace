@@ -67,15 +67,26 @@ export function syncAlipayPayment(orderId: number) {
 }
 
 export function submitAlipayForm(paymentHtml: string, target = 'alipayCashier'): void {
+  if (!paymentHtml.trim()) {
+    throw new Error('支付宝未返回有效支付表单')
+  }
   const container = document.createElement('div')
-  container.innerHTML = paymentHtml
+  const parsed = new DOMParser().parseFromString(paymentHtml, 'text/html')
+  parsed.querySelectorAll('script, iframe, object, embed').forEach((node) => node.remove())
+  const form = parsed.querySelector('form')
+  if (!form) {
+    throw new Error('支付宝未返回有效支付表单')
+  }
+  const action = new URL(form.getAttribute('action') || '', window.location.origin)
+  const allowedHosts = new Set(['openapi.alipay.com', 'openapi-sandbox.dl.alipaydev.com'])
+  if (action.protocol !== 'https:' || !allowedHosts.has(action.hostname)) {
+    throw new Error('支付宝支付地址不受信任')
+  }
+  form.setAttribute('target', target)
+  container.appendChild(form)
   container.style.display = 'none'
   document.body.appendChild(container)
-  const form = container.querySelector('form')
-  if (form) {
-    form.setAttribute('target', target)
-    form.submit()
-  }
+  form.submit()
   window.setTimeout(() => container.remove(), 2000)
 }
 
@@ -89,6 +100,14 @@ export function fetchNodeSubscriptions() {
 
 export function fetchNodeSubscription(id: number) {
   return http.get<DataResponse<NodeSubscriptionView>>(`/node-subscriptions/${id}`)
+}
+
+export function renewNodeSubscription(id: number) {
+  return http.post<DataResponse<OrderView>>(
+    `/node-subscriptions/${id}/renew`,
+    {},
+    { headers: { 'Idempotency-Key': newIdempotencyKey() } },
+  )
 }
 
 export function fetchDelivery(id: number) {

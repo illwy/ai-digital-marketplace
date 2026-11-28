@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.InetAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +45,36 @@ class TwoSUiClientAdapterTest {
         assertThatThrownBy(() -> adapter.provision(plan("http://127.0.0.1"), null, "n", 1, 1, 1))
                 .isInstanceOf(TwoSUiClientAdapter.NodeProviderException.class)
                 .hasMessageContaining("is not configured");
+    }
+
+    @Test
+    void outboundRequestRevalidatesControlPlaneDnsBeforeSendingToken() throws Exception {
+        NodeProperties properties = properties(true, "test-token");
+        properties.setAllowPrivateAddresses(false);
+        ControlPlaneUrlValidator validator = new ControlPlaneUrlValidator(
+                properties, false, host -> new InetAddress[] { InetAddress.getByName("127.0.0.1") });
+        TwoSUiClientAdapter adapter = new TwoSUiClientAdapter(objectMapper, properties, validator);
+
+        assertThatThrownBy(() -> adapter.provision(
+                plan("https://panel.k8izuh.com"), null, "market-u1-p2", 2048, 1700000000L, 3))
+                .isInstanceOf(TwoSUiClientAdapter.NodeProviderException.class)
+                .hasCauseInstanceOf(com.aidigital.marketplace.shared.web.ApiException.class);
+    }
+
+    @Test
+    void controlPlaneDnsPolicyIsRecheckedForEachOutboundRequest() throws Exception {
+        FakePanel panel = startPanel();
+        NodeProperties properties = properties(true, "test-token");
+        AtomicInteger resolutions = new AtomicInteger();
+        ControlPlaneUrlValidator validator = new ControlPlaneUrlValidator(properties, false, host -> {
+            resolutions.incrementAndGet();
+            return InetAddress.getAllByName(host);
+        });
+        TwoSUiClientAdapter adapter = new TwoSUiClientAdapter(objectMapper, properties, validator);
+
+        adapter.provision(plan(panel.baseUrl()), null, "market-u1-p2", 2048, 1700000000L, 3);
+
+        assertThat(resolutions.get()).isGreaterThan(1);
     }
 
     @Test
@@ -95,6 +127,26 @@ class TwoSUiClientAdapterTest {
         assertThat(panel.savedActions).containsExactly("edit");
         assertThat(panel.clients.get(7L).path("enable").asBoolean()).isTrue();
         assertThat(panel.clients.get(7L).path("volume").asLong()).isEqualTo(4096L);
+    }
+
+    @Test
+    void provisionRecoversExistingClientByNameWhenLocalRowMissing() throws Exception {
+        FakePanel panel = startPanel();
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("id", 7);
+        existing.put("name", "market-u1-p2");
+        existing.put("enable", false);
+        existing.set("links", objectMapper.createArrayNode());
+        panel.clients.put(7L, existing);
+        panel.nextId.set(8);
+
+        TwoSUiClientAdapter.RemoteClient remote =
+                adapter(properties(true, "test-token"))
+                        .provision(plan(panel.baseUrl()), null, "market-u1-p2", 4096, 1800000000L, 2);
+
+        assertThat(remote.id()).isEqualTo(7L);
+        assertThat(panel.savedActions).containsExactly("edit");
+        assertThat(panel.clients).hasSize(1);
     }
 
     @Test
@@ -154,6 +206,25 @@ class TwoSUiClientAdapterTest {
                 .hasMessageContaining("status 503");
     }
 
+    @Test
+    void listUsageReadsUploadAndDownload() throws Exception {
+        FakePanel panel = startPanel();
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("id", 9);
+        existing.put("name", "market-u6-p8");
+        existing.put("up", 111);
+        existing.put("down", 222);
+        panel.clients.put(9L, existing);
+
+        TwoSUiClientAdapter.ClientUsageIndex index =
+                adapter(properties(true, "test-token")).listUsage(plan(panel.baseUrl()));
+
+        assertThat(index.find(9L, null).uploadBytes()).isEqualTo(111L);
+        assertThat(index.find(null, "market-u6-p8").downloadBytes()).isEqualTo(222L);
+        assertThat(index.find(9L, "market-u6-p8").usedBytes()).isEqualTo(333L);
+        assertThat(index.find(8L, "missing")).isNull();
+    }
+
     private TwoSUiClientAdapter adapter(NodeProperties properties) {
         return new TwoSUiClientAdapter(objectMapper, properties);
     }
@@ -162,6 +233,8 @@ class TwoSUiClientAdapterTest {
         NodeProperties properties = new NodeProperties();
         properties.setEnabled(enabled);
         properties.setApiToken(token);
+        properties.setAllowPrivateAddresses(true);
+        properties.setAllowedHosts("");
         return properties;
     }
 

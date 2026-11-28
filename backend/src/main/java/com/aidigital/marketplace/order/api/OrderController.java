@@ -44,7 +44,13 @@ public class OrderController {
             @Valid @RequestBody CreateOrderRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         OrderView view = idempotencyService.run(
-                idempotencyKey, request, OrderView.class, () -> orderService.create(user.getId(), request.productId()));
+                idempotencyKey,
+                "CREATE_ORDER",
+                user.getId(),
+                request.productId(),
+                request,
+                OrderView.class,
+                () -> orderService.create(user.getId(), request.productId()));
         return new DataResponse<>(view);
     }
 
@@ -74,6 +80,9 @@ public class OrderController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         PaymentView view = idempotencyService.run(
                 idempotencyKey,
+                "PAY_ORDER",
+                user.getId(),
+                id,
                 request,
                 PaymentView.class,
                 () -> paymentService.pay(user.getId(), id, request.channel()));

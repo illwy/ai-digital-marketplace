@@ -14,6 +14,14 @@ public class OrderItemEntity {
     private String productName;
     private Integer priceFen;
     private Integer quantity;
+    private String deliveryType;
+    private Integer nodeDurationDays;
+    private Long nodeTrafficBytes;
+    private Integer nodeDeviceLimit;
+    private String nodeApiBaseUrl;
+    private String nodeWebPath;
+    private String nodeInboundIdsJson;
+    private String nodeRegion;
 
     public Long getId() {
         return id;
@@ -61,5 +69,69 @@ public class OrderItemEntity {
 
     public void setQuantity(Integer quantity) {
         this.quantity = quantity;
+    }
+
+    public String getDeliveryType() {
+        return deliveryType;
+    }
+
+    public void setDeliveryType(String deliveryType) {
+        this.deliveryType = deliveryType;
+    }
+
+    public Integer getNodeDurationDays() {
+        return nodeDurationDays;
+    }
+
+    public void setNodeDurationDays(Integer nodeDurationDays) {
+        this.nodeDurationDays = nodeDurationDays;
+    }
+
+    public Long getNodeTrafficBytes() {
+        return nodeTrafficBytes;
+    }
+
+    public void setNodeTrafficBytes(Long nodeTrafficBytes) {
+        this.nodeTrafficBytes = nodeTrafficBytes;
+    }
+
+    public Integer getNodeDeviceLimit() {
+        return nodeDeviceLimit;
+    }
+
+    public void setNodeDeviceLimit(Integer nodeDeviceLimit) {
+        this.nodeDeviceLimit = nodeDeviceLimit;
+    }
+
+    public String getNodeApiBaseUrl() {
+        return nodeApiBaseUrl;
+    }
+
+    public void setNodeApiBaseUrl(String nodeApiBaseUrl) {
+        this.nodeApiBaseUrl = nodeApiBaseUrl;
+    }
+
+    public String getNodeWebPath() {
+        return nodeWebPath;
+    }
+
+    public void setNodeWebPath(String nodeWebPath) {
+        this.nodeWebPath = nodeWebPath;
+    }
+
+    public String getNodeInboundIdsJson() {
+        return nodeInboundIdsJson;
+    }
+
+    public void setNodeInboundIdsJson(String nodeInboundIdsJson) {
+        this.nodeInboundIdsJson = nodeInboundIdsJson;
+    }
+
+    public String getNodeRegion() {
+        return nodeRegion;
+    }
+
+    public void setNodeRegion(String nodeRegion) {
+        this.nodeRegion = nodeRegion;
     }
 }

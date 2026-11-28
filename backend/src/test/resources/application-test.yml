@@ -14,3 +14,17 @@ app:
   runtime:
     isolated: true
     production: false
+  payment:
+    sandbox-enabled: true
+  wallet:
+    sandbox-credits-enabled: true
+  generation:
+    worker-enabled: false
+    reclaim-enabled: false
+    reclaim-interval-ms: 15000
+    reclaim-min-idle-ms: 60000
+    reclaim-batch-size: 16
+    max-deliveries: 5
+    allow-private-addresses: true
+    https-only: false
+    credential-encryption-key: test-generation-credential-encryption-key-32

@@ -1,0 +1,29 @@
+app:
+  runtime:
+    isolated: false
+    production: true
+  generation:
+    https-only: ${GENERATION_HTTPS_ONLY:true}
+  demo-seed:
+    enabled: false
+  payment:
+    sandbox-enabled: false
+  wallet:
+    sandbox-credits-enabled: false
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://kizuhlab.club}
+  alipay:
+    app-id: ${ALIPAY_APP_ID}
+    server-url: ${ALIPAY_SERVER_URL:https://openapi.alipay.com/gateway.do}
+    notify-url: ${ALIPAY_NOTIFY_URL:https://www.kizuhlab.club/api/v1/payments/notify/alipay}
+    return-url-base: ${ALIPAY_RETURN_URL_BASE:https://kizuhlab.club}
+  node:
+    allowed-hosts: ${NODE_ALLOWED_HOSTS:panel.k8izuh.com}
+    https-only: true
+    allow-private-addresses: false
+    subscription-url-template: ""
+  subscription-gateway:
+    enabled: true
+    base-url: https://sub.k8izuh.com
+    internal-token: ${SUBSCRIPTION_GATEWAY_INTERNAL_TOKEN}
+

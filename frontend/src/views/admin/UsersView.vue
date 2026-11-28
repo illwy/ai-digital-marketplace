@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { motion } from 'motion-v'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { creditUserWallet, fetchAdminUsers, updateUserStatus } from '../../api/admin'
-import { readApiError } from '../../api/http'
+import { newIdempotencyKey, readApiError } from '../../api/http'
 import FoilBadge from '../../components/shop/FoilBadge.vue'
 import { enablementLabel, roleLabel } from '../../utils/labels'
 import { formatDateTime } from '../../utils/time'
@@ -16,6 +16,15 @@ const page = ref(1)
 const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
+
+type CreditIntentStatus = 'CONFIRMING' | 'REQUESTING' | 'RETRYABLE'
+
+interface CreditIntent {
+  key: string
+  status: CreditIntentStatus
+}
+
+const creditIntents = reactive(new Map<number, CreditIntent>())
 
 async function load(): Promise<void> {
   loading.value = true
@@ -49,6 +58,15 @@ function isDismissed(error: unknown): boolean {
   return error === 'cancel' || error === 'close'
 }
 
+function isCreditBusy(userId: number): boolean {
+  const intent = creditIntents.get(userId)
+  return intent?.status === 'CONFIRMING' || intent?.status === 'REQUESTING'
+}
+
+function isCreditRetryable(userId: number): boolean {
+  return creditIntents.get(userId)?.status === 'RETRYABLE'
+}
+
 async function toggle(user: AdminUserView): Promise<void> {
   const next = user.status === 'ENABLED' ? 'DISABLED' : 'ENABLED'
   const action = next === 'DISABLED' ? '停用' : '启用'
@@ -70,17 +88,47 @@ async function toggle(user: AdminUserView): Promise<void> {
 }
 
 async function credit(user: AdminUserView): Promise<void> {
+  const previousIntent = creditIntents.get(user.id)
+  if (previousIntent && isCreditBusy(user.id)) {
+    return
+  }
+
+  const intent: CreditIntent = previousIntent ?? {
+    key: newIdempotencyKey(),
+    status: 'CONFIRMING',
+  }
+  intent.status = 'CONFIRMING'
+  creditIntents.set(user.id, intent)
+
+  const retrying = Boolean(previousIntent)
   try {
-    await ElMessageBox.confirm(`确认给用户 ${user.username} 入账 10 元？`, '确认', {
+    const message = retrying
+      ? '确认使用同一请求重试给用户 ' + user.username + ' 入账 10 元？'
+      : '确认给用户 ' + user.username + ' 入账 10 元？'
+    await ElMessageBox.confirm(message, '确认', {
       type: 'warning',
       confirmButtonText: '确定',
       cancelButtonText: '取消',
     })
-    await creditUserWallet(user.id, 1000)
+    intent.status = 'REQUESTING'
+    errorMessage.value = ''
+    try {
+      await creditUserWallet(user.id, 1000, intent.key)
+    } catch (error) {
+      intent.status = 'RETRYABLE'
+      errorMessage.value = readApiError(error).message
+      return
+    }
+    creditIntents.delete(user.id)
     ElMessage.success('已入账 10 元')
     await load()
   } catch (error) {
     if (isDismissed(error)) {
+      if (retrying) {
+        intent.status = 'RETRYABLE'
+      } else {
+        creditIntents.delete(user.id)
+      }
       return
     }
     errorMessage.value = readApiError(error).message
@@ -152,7 +200,15 @@ onMounted(load)
             <el-button text type="primary" @click="toggle(row)">
               {{ row.status === 'ENABLED' ? '停用' : '启用' }}
             </el-button>
-            <el-button text type="primary" @click="credit(row)">入账 10 元</el-button>
+            <el-button
+              text
+              type="primary"
+              :loading="isCreditBusy(row.id)"
+              :disabled="isCreditBusy(row.id)"
+              @click="credit(row)"
+            >
+              {{ isCreditRetryable(row.id) ? '重试入账 10 元' : '入账 10 元' }}
+            </el-button>
           </template>
         </el-table-column>
         <template #empty>

@@ -1,10 +1,10 @@
 package com.aidigital.marketplace.shared.application;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.function.Supplier;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -42,14 +42,33 @@ public class IdempotencyService {
 
     @Transactional
     public <T> T run(String key, Object requestBody, Class<T> type, Supplier<T> action) {
-        if (key == null || key.isBlank()) {
+        return run(key, null, null, null, requestBody, type, action);
+    }
+
+    @Transactional
+    public <T> T run(
+            String key, String operation, Long userId, Long targetId, Object requestBody, Class<T> type, Supplier<T> action) {
+        String rawKey = key;
+        String normalizedKey = normalizeClientKey(key);
+        String scoped = scope(normalizedKey, operation, userId, targetId);
+        if (scoped == null || scoped.isBlank()) {
             return action.get();
         }
+        key = scoped;
         String hash = hashBody(requestBody);
         IdempotencyEntity existing = mapper.selectOne(
                 new LambdaQueryWrapper<IdempotencyEntity>().eq(IdempotencyEntity::getIdempotencyKey, key));
         if (existing != null) {
             return replay(existing, hash, type);
+        }
+        if (operation != null && userId != null) {
+            existing = findLegacy(normalizedKey, operation, userId, targetId);
+            if (existing == null && !normalizedKey.equals(rawKey)) {
+                existing = findLegacy(rawKey, operation, userId, targetId);
+            }
+            if (existing != null) {
+                return replay(existing, hash, type);
+            }
         }
         IdempotencyEntity record = new IdempotencyEntity();
         record.setIdempotencyKey(key);
@@ -76,6 +95,52 @@ public class IdempotencyService {
             mapper.deleteById(record.getId());
             throw new IllegalStateException(ex);
         }
+    }
+
+    private String scope(String key, String operation, Long userId, Long targetId) {
+        if (key == null) {
+            return null;
+        }
+        if (operation == null || userId == null) {
+            return key.length() <= 64 ? key : hashBody(key);
+        }
+        return hashBody(List.of(userId, operation, targetId == null ? 0L : targetId, key));
+    }
+
+    private IdempotencyEntity findLegacy(String key, String operation, Long userId, Long targetId) {
+        String legacyKey = userId + ":" + operation + ":" + (targetId == null ? "0" : targetId) + ":" + key;
+        if (legacyKey.codePointCount(0, legacyKey.length()) > 64) {
+            return null;
+        }
+        return mapper.selectOne(new LambdaQueryWrapper<IdempotencyEntity>()
+                .eq(IdempotencyEntity::getIdempotencyKey, legacyKey));
+    }
+
+    /** ASCII spaces at the edges are permitted; controls and other whitespace are not. */
+    public static String normalizeClientKey(String key) {
+        if (key == null) {
+            return null;
+        }
+        if (key.codePoints().anyMatch(cp -> Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT)) {
+            throw invalidKey();
+        }
+        int start = 0;
+        int end = key.length();
+        while (start < end && key.charAt(start) == ' ') start++;
+        while (end > start && key.charAt(end - 1) == ' ') end--;
+        String normalized = key.substring(start, end);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        if (normalized.codePointCount(0, normalized.length()) > 128
+                || normalized.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp))) {
+            throw invalidKey();
+        }
+        return normalized;
+    }
+
+    private static ApiException invalidKey() {
+        return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "IDEMPOTENCY_KEY_INVALID", "幂等键格式或长度无效");
     }
 
     private <T> T replay(IdempotencyEntity existing, String hash, Class<T> type) {

@@ -6,10 +6,14 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.aidigital.marketplace.delivery.application.DeliveryService;
 import com.aidigital.marketplace.inventory.application.InventoryService;
@@ -30,6 +34,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 public class PaymentService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
+    static final String NEEDS_COMPENSATION = "NEEDS_COMPENSATION";
 
     private final PaymentMapper paymentMapper;
     private final OrderService orderService;
@@ -38,6 +43,8 @@ public class PaymentService {
     private final DeliveryService deliveryService;
     private final AlipayGateway alipayGateway;
     private final NodeProvisioningService nodeProvisioningService;
+    private final boolean sandboxEnabled;
+    private final TransactionTemplate transactionTemplate;
 
     public PaymentService(
             PaymentMapper paymentMapper,
@@ -46,7 +53,9 @@ public class PaymentService {
             InventoryService inventoryService,
             DeliveryService deliveryService,
             AlipayGateway alipayGateway,
-            NodeProvisioningService nodeProvisioningService) {
+            NodeProvisioningService nodeProvisioningService,
+            @Value("${app.payment.sandbox-enabled:false}") boolean sandboxEnabled,
+            PlatformTransactionManager transactionManager) {
         this.paymentMapper = paymentMapper;
         this.orderService = orderService;
         this.walletService = walletService;
@@ -54,15 +63,17 @@ public class PaymentService {
         this.deliveryService = deliveryService;
         this.alipayGateway = alipayGateway;
         this.nodeProvisioningService = nodeProvisioningService;
+        this.sandboxEnabled = sandboxEnabled;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     public PayChannelView channels() {
-        return new PayChannelView(alipayGateway.isConfigured(), true, true);
+        return new PayChannelView(alipayGateway.isConfigured(), true, sandboxEnabled);
     }
 
     @Transactional
     public PaymentView pay(Long userId, Long orderId, String channel) {
-        OrderEntity order = orderService.require(orderId);
+        OrderEntity order = orderService.lockById(orderId);
         if (!order.getUserId().equals(userId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "订单不存在");
         }
@@ -72,6 +83,9 @@ public class PaymentService {
         if (order.getExpireAt() != null && order.getExpireAt().isBefore(LocalDateTime.now())) {
             orderService.cancel(order.getId(), userId, true, "EXPIRED");
             throw new ApiException(HttpStatus.CONFLICT, "ORDER_EXPIRED", "订单已过期");
+        }
+        if ("SANDBOX".equals(channel) && !sandboxEnabled) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "SANDBOX_DISABLED", "演示支付已关闭");
         }
         PaymentEntity payment = new PaymentEntity();
         payment.setPaymentNo(BizNos.next("PAY"));
@@ -86,11 +100,11 @@ public class PaymentService {
         if ("WALLET".equals(channel)) {
             walletService.debit(userId, order.getAmountFen(), payment.getPaymentNo(), "订单支付");
             fulfill(payment, order);
-            return toView(payment, null);
+            return toView(paymentMapper.selectById(payment.getId()), null);
         }
         if ("SANDBOX".equals(channel)) {
             fulfill(payment, order);
-            return toView(payment, null);
+            return toView(paymentMapper.selectById(payment.getId()), null);
         }
         if ("ALIPAY".equals(channel)) {
             var mine = orderService.getMine(userId, orderId);
@@ -123,7 +137,7 @@ public class PaymentService {
             return "failure";
         }
         if ("TRADE_SUCCESS".equals(tradeStatus) || "TRADE_FINISHED".equals(tradeStatus)) {
-            confirmPaid(payment, tradeNo, params.toString());
+            confirmPaid(payment.getId(), tradeNo, params.toString());
         }
         return "success";
     }
@@ -138,7 +152,7 @@ public class PaymentService {
         if (payment == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "没有支付宝支付单");
         }
-        if ("SUCCESS".equals(payment.getStatus())) {
+        if ("SUCCESS".equals(payment.getStatus()) || NEEDS_COMPENSATION.equals(payment.getStatus())) {
             return toView(payment, null);
         }
         queryAndConfirm(payment);
@@ -157,7 +171,19 @@ public class PaymentService {
                 .last("LIMIT 20"));
         for (PaymentEntity payment : pending) {
             try {
-                queryAndConfirm(payment);
+                AlipayTradeQueryResponse response = alipayGateway.query(payment.getPaymentNo());
+                if (response == null || !response.isSuccess()) {
+                    continue;
+                }
+                String status = response.getTradeStatus();
+                if (!"TRADE_SUCCESS".equals(status) && !"TRADE_FINISHED".equals(status)) {
+                    continue;
+                }
+                if (!AlipayGateway.fenToYuan(payment.getAmountFen()).equals(response.getTotalAmount())) {
+                    continue;
+                }
+                transactionTemplate.executeWithoutResult(tx -> confirmPaid(
+                        payment.getId(), response.getTradeNo(), "query:" + status));
             } catch (RuntimeException ex) {
                 log.warn("Reconcile payment {} failed", payment.getPaymentNo());
             }
@@ -174,54 +200,98 @@ public class PaymentService {
             if (!AlipayGateway.fenToYuan(payment.getAmountFen()).equals(response.getTotalAmount())) {
                 return;
             }
-            confirmPaid(payment, response.getTradeNo(), "query:" + status);
+            confirmPaid(payment.getId(), response.getTradeNo(), "query:" + status);
         }
     }
 
-    private void confirmPaid(PaymentEntity payment, String tradeNo, String notifyRaw) {
-        PaymentEntity latest = paymentMapper.selectById(payment.getId());
-        if (latest == null || "SUCCESS".equals(latest.getStatus())) {
+    void confirmPaid(Long paymentId, String tradeNo, String notifyRaw) {
+        PaymentEntity latest = paymentMapper.selectById(paymentId);
+        if (latest == null || "SUCCESS".equals(latest.getStatus()) || NEEDS_COMPENSATION.equals(latest.getStatus())) {
             return;
         }
-        OrderEntity order = orderService.require(latest.getOrderId());
-        if (!"PENDING".equals(order.getPayStatus()) && !"PAID".equals(order.getPayStatus())) {
+        OrderEntity order = orderService.lockById(latest.getOrderId());
+        latest = paymentMapper.selectById(paymentId);
+        if (latest == null || "SUCCESS".equals(latest.getStatus()) || NEEDS_COMPENSATION.equals(latest.getStatus())) {
+            return;
+        }
+        String clipped = notifyRaw == null ? null : notifyRaw.substring(0, Math.min(notifyRaw.length(), 2000));
+        if ("PAID".equals(order.getPayStatus())) {
+            markCompensation(latest, tradeNo, clipped, "DUPLICATE_PAYMENT");
+            return;
+        }
+        if ("CANCELLED".equals(order.getPayStatus()) || "EXPIRED".equals(order.getPayStatus())) {
+            markCompensation(latest, tradeNo, clipped, "LATE_PAYMENT_" + order.getPayStatus());
+            return;
+        }
+        if (!"PENDING".equals(order.getPayStatus())) {
+            markCompensation(latest, tradeNo, clipped, "ORDER_NOT_PENDING_" + order.getPayStatus());
             return;
         }
         latest.setChannelTradeNo(tradeNo);
-        latest.setNotifyRaw(notifyRaw == null ? null : notifyRaw.substring(0, Math.min(notifyRaw.length(), 2000)));
-        if ("PAID".equals(order.getPayStatus())) {
-            latest.setStatus("SUCCESS");
-            latest.setUpdatedAt(LocalDateTime.now());
-            paymentMapper.updateById(latest);
-            return;
-        }
+        latest.setNotifyRaw(clipped);
         fulfill(latest, order);
     }
 
-    private void fulfill(PaymentEntity payment, OrderEntity order) {
-        payment.setStatus("SUCCESS");
-        if (payment.getChannelTradeNo() == null) {
-            payment.setChannelTradeNo(payment.getPaymentNo());
+    private void markCompensation(PaymentEntity payment, String tradeNo, String notifyRaw, String reason) {
+        String clippedReason = reason.substring(0, Math.min(reason.length(), 200));
+        String raw = (notifyRaw == null ? "" : notifyRaw) + "|" + clippedReason;
+        raw = raw.substring(0, Math.min(raw.length(), 2000));
+        int changed = paymentMapper.casStatus(payment.getId(), payment.getStatus(), NEEDS_COMPENSATION, tradeNo, raw);
+        if (changed == 1) {
+            log.error("Payment {} for order {} needs compensation: {}", payment.getPaymentNo(), payment.getOrderId(), reason);
         }
-        payment.setUpdatedAt(LocalDateTime.now());
-        paymentMapper.updateById(payment);
+    }
 
-        if (orderService.isNodeSubscription(order)) {
-            nodeProvisioningService.enqueuePaidOrder(order);
-            orderService.markPaidAndDeliver(order, "PROVISIONING");
+    private void fulfill(PaymentEntity payment, OrderEntity order) {
+        try {
+            int changed = paymentMapper.casStatus(
+                    payment.getId(),
+                    "PENDING",
+                    "SUCCESS",
+                    payment.getChannelTradeNo() == null ? payment.getPaymentNo() : payment.getChannelTradeNo(),
+                    payment.getNotifyRaw());
+            if (changed != 1) {
+                return;
+            }
+        } catch (DuplicateKeyException ex) {
+            markCompensation(payment, payment.getChannelTradeNo(), payment.getNotifyRaw(), "DUPLICATE_SUCCESS_CONSTRAINT");
             return;
         }
 
-        boolean sold = order.getInventoryId() != null
-                && inventoryService.markSold(order.getInventoryId(), order.getId());
+        if (orderService.isNodeSubscription(order)) {
+            if (!orderService.markPaidFromPending(order.getId(), "PROVISIONING")) {
+                paymentMapper.casStatus(payment.getId(), "SUCCESS", NEEDS_COMPENSATION,
+                        payment.getChannelTradeNo(), "ORDER_CAS_LOST_AFTER_PAYMENT");
+                log.error("Payment {} succeeded but order {} was no longer pending", payment.getPaymentNo(), order.getId());
+                return;
+            }
+            OrderEntity paidNodeOrder = orderService.require(order.getId());
+            if (paidNodeOrder.getInventoryId() != null) {
+                inventoryService.markSold(paidNodeOrder.getInventoryId(), paidNodeOrder.getId());
+            }
+            nodeProvisioningService.enqueuePaidOrder(paidNodeOrder);
+            return;
+        }
+
+        if (!orderService.markPaidFromPending(order.getId(), "DELIVERED")) {
+            paymentMapper.casStatus(payment.getId(), "SUCCESS", NEEDS_COMPENSATION,
+                    payment.getChannelTradeNo(), "ORDER_CAS_LOST_AFTER_PAYMENT");
+            log.error("Payment {} succeeded but order {} was no longer pending", payment.getPaymentNo(), order.getId());
+            return;
+        }
+        OrderEntity paid = orderService.require(order.getId());
+        boolean sold = paid.getInventoryId() != null
+                && inventoryService.markSold(paid.getInventoryId(), paid.getId());
         String deliveryStatus = sold ? "DELIVERED" : "FAILED";
         deliveryService.create(
-                order.getId(),
-                order.getUserId(),
-                order.getInventoryId(),
+                paid.getId(),
+                paid.getUserId(),
+                paid.getInventoryId(),
                 deliveryStatus,
                 sold ? null : "库存状态异常，需人工处理");
-        orderService.markPaidAndDeliver(order, deliveryStatus);
+        if (!sold) {
+            orderService.markDelivered(paid.getId(), "FAILED");
+        }
     }
 
     private PaymentEntity findByPaymentNo(String paymentNo) {

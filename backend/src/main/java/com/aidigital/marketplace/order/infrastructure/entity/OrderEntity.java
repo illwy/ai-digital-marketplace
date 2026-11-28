@@ -13,6 +13,7 @@ public class OrderEntity {
     private Long id;
     private String orderNo;
     private Long userId;
+    private Long productId;
     private Integer amountFen;
     private String payStatus;
     private String deliveryStatus;
@@ -45,6 +46,14 @@ public class OrderEntity {
 
     public void setUserId(Long userId) {
         this.userId = userId;
+    }
+
+    public Long getProductId() {
+        return productId;
+    }
+
+    public void setProductId(Long productId) {
+        this.productId = productId;
     }
 
     public Integer getAmountFen() {

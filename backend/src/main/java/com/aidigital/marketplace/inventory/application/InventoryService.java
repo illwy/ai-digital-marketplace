@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,19 +47,30 @@ public class InventoryService {
     @Transactional
     public List<InventoryView> importItems(InventoryImportRequest request) {
         List<InventoryView> created = new ArrayList<>();
+        java.util.Set<String> batchHashes = new java.util.LinkedHashSet<>();
         LocalDateTime now = LocalDateTime.now();
         for (String raw : request.contents()) {
             if (raw == null || raw.isBlank()) {
                 continue;
             }
+            String content = raw.trim();
+            String contentHash = InventoryContentHasher.hash(content);
+            if (!batchHashes.add(contentHash) || existsByHash(request.productId(), contentHash)) {
+                throw duplicateContent();
+            }
             InventoryEntity item = new InventoryEntity();
             item.setProductId(request.productId());
-            item.setContent(raw.trim());
+            item.setContent(content);
+            item.setContentHash(contentHash);
             item.setStatus("AVAILABLE");
             item.setRemark(request.remark());
             item.setCreatedAt(now);
             item.setUpdatedAt(now);
-            inventoryMapper.insert(item);
+            try {
+                inventoryMapper.insert(item);
+            } catch (DuplicateKeyException ex) {
+                throw duplicateContent();
+            }
             created.add(InventoryView.from(item));
         }
         if (created.isEmpty()) {
@@ -82,16 +94,14 @@ public class InventoryService {
 
     @Transactional
     public InventoryView invalidate(Long id) {
+        int updated = inventoryMapper.invalidateAvailable(id);
         InventoryEntity item = inventoryMapper.selectById(id);
         if (item == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "INVENTORY_NOT_FOUND", "库存项不存在");
         }
-        if (!"AVAILABLE".equals(item.getStatus())) {
+        if (updated != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "INVENTORY_NOT_AVAILABLE", "只能作废可用库存");
         }
-        item.setStatus("INVALID");
-        item.setUpdatedAt(LocalDateTime.now());
-        inventoryMapper.updateById(item);
         return InventoryView.from(item);
     }
 
@@ -131,5 +141,17 @@ public class InventoryService {
         return inventoryMapper.selectCount(new LambdaQueryWrapper<InventoryEntity>()
                 .eq(InventoryEntity::getProductId, productId)
                 .eq(InventoryEntity::getStatus, status));
+    }
+
+    private boolean existsByHash(Long productId, String contentHash) {
+        return inventoryMapper.selectCount(new LambdaQueryWrapper<InventoryEntity>()
+                        .eq(InventoryEntity::getProductId, productId)
+                        .eq(InventoryEntity::getContentHash, contentHash))
+                > 0;
+    }
+
+    private static ApiException duplicateContent() {
+        return new ApiException(
+                HttpStatus.CONFLICT, "INVENTORY_DUPLICATE_CONTENT", "同一商品已存在相同库存内容，拒绝重复导入");
     }
 }
