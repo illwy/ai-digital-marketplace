@@ -1,6 +1,7 @@
 package com.aidigital.marketplace.node.application;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.concurrent.Executors;
@@ -209,15 +210,23 @@ public class NodeProvisioningService {
                 .orderByAsc(NodeProvisionJobEntity::getId)
                 .last("LIMIT 10"));
         for (NodeProvisionJobEntity listed : jobs) {
-            String leaseToken = UUID.randomUUID().toString();
-            if (!worker.claim(listed.getId(), workerId, leaseToken)) {
+            String userLeaseToken = UUID.randomUUID().toString();
+            if (!worker.acquireUserLease(listed.getUserId(), workerId, userLeaseToken)) {
                 continue;
             }
             try {
-                provisionRemoteThenPersist(listed.getId(), leaseToken);
-            } catch (RuntimeException ex) {
-                worker.fail(listed.getId(), leaseToken, ex);
-                log.warn("Node provisioning job {} failed", listed.getId());
+                String leaseToken = UUID.randomUUID().toString();
+                if (!worker.claim(listed.getId(), workerId, leaseToken)) {
+                    continue;
+                }
+                try {
+                    provisionRemoteThenPersist(listed.getId(), leaseToken, userLeaseToken);
+                } catch (RuntimeException ex) {
+                    worker.fail(listed.getId(), leaseToken, ex);
+                    log.warn("Node provisioning job {} failed", listed.getId());
+                }
+            } finally {
+                worker.releaseUserLease(listed.getUserId(), userLeaseToken);
             }
         }
     }
@@ -228,43 +237,139 @@ public class NodeProvisioningService {
                 .eq(NodeSubscriptionEntity::getStatus, "ACTIVE")
                 .lt(NodeSubscriptionEntity::getExpiresAt, LocalDateTime.now())
                 .last("LIMIT 20"));
-        for (NodeSubscriptionEntity subscription : expired) {
+        for (NodeSubscriptionEntity candidate : expired) {
+            if (candidate.getUserId() == null) {
+                continue;
+            }
+            String userLeaseToken = UUID.randomUUID().toString();
+            if (!worker.acquireUserLease(candidate.getUserId(), workerId, userLeaseToken)) {
+                continue;
+            }
             try {
-                NodeProductPlanEntity plan = NodePlanSnapshot.requireControlPlane(subscription);
-                adapter.disable(plan, subscription);
-                worker.markExpired(subscription.getId());
+                NodeSubscriptionEntity fresh = subscriptionMapper.selectById(candidate.getId());
+                if (fresh == null
+                        || !"ACTIVE".equals(fresh.getStatus())
+                        || fresh.getExpiresAt() == null
+                        || !fresh.getExpiresAt().isBefore(LocalDateTime.now())) {
+                    continue;
+                }
+                if (worker.hasActiveProvisionJob(fresh.getUserId(), fresh.getProductId())) {
+                    continue;
+                }
+                NodeProductPlanEntity plan = NodePlanSnapshot.requireControlPlane(fresh);
+                adapter.disable(plan, fresh);
+                boolean marked = worker.markExpired(
+                        fresh.getId(),
+                        fresh.getUserId(),
+                        fresh.getExpiresAt(),
+                        fresh.getLastOrderId(),
+                        fresh.getEntitlementVersion());
+                if (!marked) {
+                    NodeSubscriptionEntity latest = subscriptionMapper.selectById(fresh.getId());
+                    if (latest != null
+                            && "ACTIVE".equals(latest.getStatus())
+                            && latest.getExpiresAt() != null
+                            && latest.getExpiresAt().isAfter(LocalDateTime.now())) {
+                        adapter.provision(
+                                NodePlanSnapshot.requireControlPlane(latest),
+                                latest,
+                                latest.getClientName(),
+                                latest.getTrafficBytes() == null ? 0L : latest.getTrafficBytes(),
+                                latest.getExpiresAt().atZone(ZoneId.systemDefault()).toEpochSecond(),
+                                latest.getDeviceLimit() == null ? 0 : latest.getDeviceLimit());
+                    }
+                } else {
+                    syncUserSubscriptionAfterExpiry(fresh);
+                }
             } catch (RuntimeException ex) {
-                log.error("Expire node subscription {} failed; refusing current-plan fallback", subscription.getId(), ex);
-                worker.recordExpireFailure(subscription.getId(),
+                log.error("Expire node subscription {} failed; refusing current-plan fallback", candidate.getId(), ex);
+                worker.recordExpireFailure(candidate.getId(),
                         ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+            } finally {
+                worker.releaseUserLease(candidate.getUserId(), userLeaseToken);
             }
         }
     }
 
-    private void provisionRemoteThenPersist(Long jobId, String leaseToken) {
+    private void syncUserSubscriptionAfterExpiry(NodeSubscriptionEntity expired) {
+        if (expired.getSubscriptionUrl() == null || expired.getSubscriptionUrl().isBlank()) {
+            return;
+        }
+        try {
+            if (!isUserEnabled(expired.getUserId())) {
+                return;
+            }
+            List<NodeSubscriptionEntity> active = listActiveUnexpired(expired.getUserId());
+            if (!active.isEmpty()) {
+                String username = userQueryService.loadEnabled(expired.getUserId()).getUsername();
+                String rebuiltUrl = publishActiveSubscriptions(expired.getUserId(), username, active);
+                worker.updateActiveSubscriptionUrl(expired.getUserId(), rebuiltUrl);
+                return;
+            }
+            long currentVersion = subscriptionGatewayClient.currentVersion(expired.getUserId());
+            for (int attempt = 0; attempt < 4; attempt++) {
+                jobMapper.incrementPublicationVersion(expired.getUserId(), currentVersion);
+                long tombstoneVersion = jobMapper.getIncrementedPublicationVersion();
+                try {
+                    subscriptionLifecycleGateway.revoke(
+                            expired.getUserId(),
+                            expired.getId(),
+                            currentVersion > 0 ? currentVersion : null,
+                            tombstoneVersion);
+                    return;
+                } catch (SubscriptionGatewayClient.StaleSubscriptionVersionException stale) {
+                    currentVersion = subscriptionGatewayClient.currentVersion(expired.getUserId());
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Best-effort S03 sync after expiring subscription {} failed", expired.getId());
+        }
+    }
+
+    private void provisionRemoteThenPersist(Long jobId, String leaseToken, String userLeaseToken) {
         NodeProvisionJobEntity job = jobMapper.selectById(jobId);
+        if (job == null) {
+            return;
+        }
         OrderItemEntity item = requireItem(job.getOrderId());
         NodeProductPlanEntity plan = NodePlanSnapshot.requireFromOrderItem(job.getProductId(), item);
         NodeSubscriptionEntity existing = subscriptionMapper.selectOne(new LambdaQueryWrapper<NodeSubscriptionEntity>()
                 .eq(NodeSubscriptionEntity::getUserId, job.getUserId())
                 .eq(NodeSubscriptionEntity::getProductId, job.getProductId()));
+        String clientName = existing == null || existing.getClientName() == null
+                ? "market-u" + job.getUserId() + "-p" + job.getProductId()
+                : existing.getClientName();
+
+        if ("COMPENSATING".equals(job.getPublicationStatus())) {
+            compensateUncommitted(job, leaseToken, plan, existing, null, clientName);
+            job = jobMapper.selectById(jobId);
+            if (job == null || !"RUNNING".equals(job.getStatus()) || !leaseToken.equals(job.getLeaseToken())) {
+                return;
+            }
+        }
+
         String username;
         try {
             username = userQueryService.loadEnabled(job.getUserId()).getUsername();
         } catch (RuntimeException disabled) {
-            if (job.getRemoteClientId() != null) {
-                TwoSUiClientAdapter.RemoteClient checkpoint = new TwoSUiClientAdapter.RemoteClient(
-                        job.getRemoteClientId(), job.getRemoteClientName(), job.getRemoteLinksJson(), job.getRemotePrimaryUri());
-                disableRemote(plan, existing, checkpoint);
-                worker.markRemoteClientDisabled(job.getId(), leaseToken);
+            if (hasUncommittedSideEffects(job)) {
+                compensateUncommitted(job, leaseToken, plan, existing, null, clientName);
             }
             throw disabled;
         }
+
         LocalDateTime now = LocalDateTime.now();
+        boolean expiryRecomputed = needsTargetExpiryRecompute(job, existing);
         LocalDateTime expiresAt = resolveTargetExpiry(job, existing, now, plan.getDurationDays());
         if (!worker.saveTargetExpiry(job.getId(), leaseToken, expiresAt)) {
             throw new IllegalStateException("node provision lease lost before remote call");
         }
+        if (!worker.renewUserLease(job.getUserId(), userLeaseToken)) {
+            throw new IllegalStateException("user coordinator lease lost before remote call");
+        }
+
+        final long currentJobId = job.getId();
+        final long currentUserId = job.getUserId();
         AtomicBoolean leaseLost = new AtomicBoolean(false);
         ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "node-provision-lease-heartbeat");
@@ -272,38 +377,49 @@ public class NodeProvisioningService {
             return thread;
         });
         ScheduledFuture<?> heartbeatTask = heartbeat.scheduleAtFixedRate(() -> {
-            if (!worker.renewLease(job.getId(), leaseToken)) {
+            if (!worker.renewLease(currentJobId, leaseToken)
+                    || !worker.renewUserLease(currentUserId, userLeaseToken)) {
                 leaseLost.set(true);
             }
         }, 2, 2, TimeUnit.MINUTES);
-        String clientName = existing == null || existing.getClientName() == null
-                ? "market-u" + job.getUserId() + "-p" + job.getProductId()
-                : existing.getClientName();
         try {
             TwoSUiClientAdapter.RemoteClient remote;
-            if (job.getRemoteClientId() != null && !"REMOTE_DISABLED".equals(job.getPublicationStatus())) {
+            boolean canReuseRemote = !expiryRecomputed
+                    && job.getRemoteClientId() != null
+                    && ("REMOTE_READY".equals(job.getPublicationStatus())
+                            || "PUBLISHED".equals(job.getPublicationStatus()));
+            if (canReuseRemote) {
                 remote = new TwoSUiClientAdapter.RemoteClient(
                         job.getRemoteClientId(), job.getRemoteClientName(), job.getRemoteLinksJson(), job.getRemotePrimaryUri());
             } else {
+                if (!worker.saveRemoteIntent(job.getId(), leaseToken, clientName)) {
+                    throw new IllegalStateException("node provision lease lost before remote intent");
+                }
                 remote = adapter.provision(
                         plan, existing, clientName, plan.getTrafficBytes(),
-                        expiresAt.atZone(java.time.ZoneId.systemDefault()).toEpochSecond(), plan.getDeviceLimit());
+                        expiresAt.atZone(ZoneId.systemDefault()).toEpochSecond(), plan.getDeviceLimit());
                 if (!worker.saveRemoteClient(job.getId(), leaseToken, remote)) {
                     throw new IllegalStateException("node provision lease lost after remote persistence");
                 }
                 try {
                     userQueryService.loadEnabled(job.getUserId());
                 } catch (RuntimeException disabled) {
-                    disableRemote(plan, existing, remote);
-                    worker.markRemoteClientDisabled(job.getId(), leaseToken);
+                    compensateUncommitted(job, leaseToken, plan, existing, remote, clientName);
                     throw disabled;
                 }
             }
-            if (leaseLost.get() || !worker.renewLease(job.getId(), leaseToken)) {
+            if (leaseLost.get()
+                    || !worker.renewLease(job.getId(), leaseToken)
+                    || !worker.renewUserLease(job.getUserId(), userLeaseToken)) {
                 throw new IllegalStateException("node provision lease lost after remote call");
             }
+
             String subscriptionUrl = job.getSubscriptionUrl();
-            if (subscriptionUrl == null || subscriptionUrl.isBlank()) {
+            boolean canReusePublishedUrl = !expiryRecomputed
+                    && subscriptionUrl != null
+                    && !subscriptionUrl.isBlank()
+                    && "PUBLISHED".equals(job.getPublicationStatus());
+            if (!canReusePublishedUrl) {
                 long currentVersion = subscriptionGatewayClient.currentVersion(job.getUserId());
                 Long publicationVersion = worker.ensurePublicationVersion(
                         job.getId(), job.getUserId(), leaseToken, currentVersion);
@@ -340,7 +456,9 @@ public class NodeProvisioningService {
                     throw new IllegalStateException("node provision lease lost after subscription persistence");
                 }
             }
-            if (leaseLost.get() || !worker.renewLease(job.getId(), leaseToken)) {
+            if (leaseLost.get()
+                    || !worker.renewLease(job.getId(), leaseToken)
+                    || !worker.renewUserLease(job.getUserId(), userLeaseToken)) {
                 throw new IllegalStateException("node provision lease lost after subscription publish");
             }
             remote = new TwoSUiClientAdapter.RemoteClient(remote.id(), remote.name(), remote.linksJson(), subscriptionUrl);
@@ -349,9 +467,7 @@ public class NodeProvisioningService {
                         job.getId(), leaseToken, job.getUserId(), job.getProductId(), job.getOrderId(),
                         clientName, remote, plan, expiresAt);
             } catch (RuntimeException persistFailure) {
-                disableRemote(plan, existing, remote);
-                worker.markRemoteClientDisabled(job.getId(), leaseToken);
-                revokeUncommittedPublication(job.getId(), job.getUserId(), leaseToken);
+                compensateUncommitted(job, leaseToken, plan, existing, remote, clientName);
                 throw persistFailure;
             }
         } finally {
@@ -360,23 +476,182 @@ public class NodeProvisioningService {
         }
     }
 
+    private static boolean hasUncommittedSideEffects(NodeProvisionJobEntity job) {
+        if (job.getRemoteClientId() != null) {
+            return true;
+        }
+        if (job.getRemoteClientName() != null && !job.getRemoteClientName().isBlank()) {
+            return true;
+        }
+        if (job.getSubscriptionUrl() != null && !job.getSubscriptionUrl().isBlank()) {
+            return true;
+        }
+        String pub = job.getPublicationStatus();
+        return "PROVISIONING_REMOTE".equals(pub)
+                || "REMOTE_READY".equals(pub)
+                || "PUBLISHED".equals(pub)
+                || "COMPENSATING".equals(pub);
+    }
+
+    private void compensateUncommitted(
+            NodeProvisionJobEntity job,
+            String leaseToken,
+            NodeProductPlanEntity plan,
+            NodeSubscriptionEntity existing,
+            TwoSUiClientAdapter.RemoteClient remote,
+            String clientName) {
+        worker.markCompensating(job.getId(), leaseToken);
+        boolean userEnabled = isUserEnabled(job.getUserId());
+        if (userEnabled
+                && existing != null
+                && "ACTIVE".equals(existing.getStatus())
+                && existing.getExpiresAt() != null
+                && existing.getExpiresAt().isAfter(LocalDateTime.now())) {
+            adapter.provision(
+                    NodePlanSnapshot.requireControlPlane(existing),
+                    existing,
+                    existing.getClientName(),
+                    existing.getTrafficBytes() == null ? 0L : existing.getTrafficBytes(),
+                    existing.getExpiresAt().atZone(ZoneId.systemDefault()).toEpochSecond(),
+                    existing.getDeviceLimit() == null ? 0 : existing.getDeviceLimit());
+        } else {
+            disableRemote(plan, existing, remote, job, clientName);
+        }
+
+        List<NodeSubscriptionEntity> committedActive = userEnabled
+                ? listActiveUnexpired(job.getUserId())
+                : List.of();
+        if (userEnabled && !committedActive.isEmpty()) {
+            String username = userQueryService.loadEnabled(job.getUserId()).getUsername();
+            String rebuiltUrl = publishCommittedSubscriptionsForJob(job, leaseToken, username, committedActive);
+            worker.updateActiveSubscriptionUrl(job.getUserId(), rebuiltUrl);
+        } else {
+            revokeUncommittedPublication(job.getId(), job.getUserId(), leaseToken);
+        }
+        worker.markCompensated(job.getId(), leaseToken);
+    }
+
+    private boolean isUserEnabled(Long userId) {
+        try {
+            userQueryService.loadEnabled(userId);
+            return worker.isUserEnabled(userId);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    private List<NodeSubscriptionEntity> listActiveUnexpired(Long userId) {
+        LocalDateTime now = LocalDateTime.now();
+        return subscriptionMapper.selectList(new LambdaQueryWrapper<NodeSubscriptionEntity>()
+                .eq(NodeSubscriptionEntity::getUserId, userId)
+                .eq(NodeSubscriptionEntity::getStatus, "ACTIVE")
+                .gt(NodeSubscriptionEntity::getExpiresAt, now));
+    }
+
+    private String publishCommittedSubscriptionsForJob(
+            NodeProvisionJobEntity job,
+            String leaseToken,
+            String username,
+            List<NodeSubscriptionEntity> committedActive) {
+        List<SubscriptionGatewayClient.SubscriptionResource> resources = toResources(committedActive);
+        LocalDateTime userExpiresAt = resources.stream()
+                .map(SubscriptionGatewayClient.SubscriptionResource::expiresAt)
+                .filter(java.util.Objects::nonNull)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+        long currentVersion = subscriptionGatewayClient.currentVersion(job.getUserId());
+        for (int attempt = 0; attempt < 4; attempt++) {
+            Long publicationVersion = worker.advancePublicationVersion(
+                    job.getId(), job.getUserId(), leaseToken, currentVersion);
+            if (publicationVersion == null) {
+                throw new IllegalStateException("node provision lease lost while rebuilding subscription");
+            }
+            try {
+                return subscriptionGatewayClient.publish(
+                        job.getUserId(), username, resources, userExpiresAt, publicationVersion);
+            } catch (SubscriptionGatewayClient.StaleSubscriptionVersionException stale) {
+                currentVersion = subscriptionGatewayClient.currentVersion(job.getUserId());
+            }
+        }
+        throw new IllegalStateException("subscription rebuild exceeded stale-version retries");
+    }
+
+    private String publishActiveSubscriptions(
+            Long userId,
+            String username,
+            List<NodeSubscriptionEntity> active) {
+        List<SubscriptionGatewayClient.SubscriptionResource> resources = toResources(active);
+        LocalDateTime userExpiresAt = resources.stream()
+                .map(SubscriptionGatewayClient.SubscriptionResource::expiresAt)
+                .filter(java.util.Objects::nonNull)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+        long currentVersion = subscriptionGatewayClient.currentVersion(userId);
+        for (int attempt = 0; attempt < 4; attempt++) {
+            jobMapper.incrementPublicationVersion(userId, currentVersion);
+            long publicationVersion = jobMapper.getIncrementedPublicationVersion();
+            try {
+                return subscriptionGatewayClient.publish(
+                        userId, username, resources, userExpiresAt, publicationVersion);
+            } catch (SubscriptionGatewayClient.StaleSubscriptionVersionException stale) {
+                currentVersion = subscriptionGatewayClient.currentVersion(userId);
+            }
+        }
+        throw new IllegalStateException("subscription sync exceeded stale-version retries");
+    }
+
+    private static List<SubscriptionGatewayClient.SubscriptionResource> toResources(
+            List<NodeSubscriptionEntity> subscriptions) {
+        return subscriptions.stream()
+                .map(subscription -> new SubscriptionGatewayClient.SubscriptionResource(
+                        Long.toString(subscription.getProductId()),
+                        subscription.getClientName(),
+                        subscription.getClashConfig(),
+                        subscription.getExpiresAt()))
+                .sorted(Comparator.comparing(SubscriptionGatewayClient.SubscriptionResource::resourceKey))
+                .toList();
+    }
+
     private void disableRemote(
             NodeProductPlanEntity plan,
             NodeSubscriptionEntity existing,
-            TwoSUiClientAdapter.RemoteClient remote) {
-        NodeSubscriptionEntity target = existing == null ? new NodeSubscriptionEntity() : existing;
-        target.setProviderClientId(remote.id());
+            TwoSUiClientAdapter.RemoteClient remote,
+            NodeProvisionJobEntity job,
+            String clientName) {
+        NodeSubscriptionEntity target = new NodeSubscriptionEntity();
+        Long providerClientId = remote != null && remote.id() != null
+                ? remote.id()
+                : (job.getRemoteClientId() != null
+                        ? job.getRemoteClientId()
+                        : (existing != null ? existing.getProviderClientId() : null));
+        String resolvedName = remote != null && remote.name() != null && !remote.name().isBlank()
+                ? remote.name()
+                : (job.getRemoteClientName() != null && !job.getRemoteClientName().isBlank()
+                        ? job.getRemoteClientName()
+                        : clientName);
+        target.setProviderClientId(providerClientId);
+        target.setClientName(resolvedName);
         adapter.disable(plan, target);
     }
 
     private void revokeUncommittedPublication(Long jobId, Long userId, String leaseToken) {
         long currentVersion = subscriptionGatewayClient.currentVersion(userId);
-        Long tombstoneVersion = worker.advancePublicationVersion(jobId, userId, leaseToken, currentVersion);
-        if (tombstoneVersion == null || tombstoneVersion <= currentVersion) {
-            throw new IllegalStateException("could not allocate a newer subscription tombstone version");
+        Long match = currentVersion > 0 ? currentVersion : null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            Long tombstoneVersion = worker.advancePublicationVersion(jobId, userId, leaseToken, currentVersion);
+            if (tombstoneVersion == null || tombstoneVersion <= currentVersion) {
+                throw new IllegalStateException("could not allocate a newer subscription tombstone version");
+            }
+            try {
+                subscriptionLifecycleGateway.revoke(userId, jobId, match, tombstoneVersion);
+                return;
+            } catch (SubscriptionGatewayClient.StaleSubscriptionVersionException stale) {
+                long latest = subscriptionGatewayClient.currentVersion(userId);
+                match = latest > 0 ? latest : null;
+                currentVersion = latest;
+            }
         }
-        subscriptionLifecycleGateway.revoke(
-                userId, jobId, currentVersion > 0 ? currentVersion : null, tombstoneVersion);
+        throw new IllegalStateException("subscription revoke exceeded stale-version retries");
     }
 
     private List<SubscriptionGatewayClient.SubscriptionResource> collectSubscriptionResources(
@@ -460,9 +735,16 @@ public class NodeProvisioningService {
         return item;
     }
 
+    private static boolean needsTargetExpiryRecompute(NodeProvisionJobEntity job, NodeSubscriptionEntity existing) {
+        return job.getTargetExpiresAt() != null
+                && existing != null
+                && existing.getExpiresAt() != null
+                && !job.getTargetExpiresAt().isAfter(existing.getExpiresAt());
+    }
+
     private LocalDateTime resolveTargetExpiry(
             NodeProvisionJobEntity job, NodeSubscriptionEntity existing, LocalDateTime now, int durationDays) {
-        if (job.getTargetExpiresAt() != null) {
+        if (job.getTargetExpiresAt() != null && !needsTargetExpiryRecompute(job, existing)) {
             return job.getTargetExpiresAt();
         }
         LocalDateTime base = existing == null || existing.getExpiresAt() == null

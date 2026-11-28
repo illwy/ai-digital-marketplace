@@ -7,13 +7,13 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aidigital.marketplace.identity.infrastructure.entity.UserEntity;
+import com.aidigital.marketplace.identity.infrastructure.mapper.UserMapper;
 import com.aidigital.marketplace.node.infrastructure.entity.NodeProductPlanEntity;
 import com.aidigital.marketplace.node.infrastructure.entity.NodeProvisionJobEntity;
 import com.aidigital.marketplace.node.infrastructure.entity.NodeSubscriptionEntity;
 import com.aidigital.marketplace.node.infrastructure.mapper.NodeProvisionJobMapper;
 import com.aidigital.marketplace.node.infrastructure.mapper.NodeSubscriptionMapper;
-import com.aidigital.marketplace.identity.infrastructure.entity.UserEntity;
-import com.aidigital.marketplace.identity.infrastructure.mapper.UserMapper;
 import com.aidigital.marketplace.order.application.OrderService;
 import com.aidigital.marketplace.order.infrastructure.entity.OrderEntity;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -38,6 +38,50 @@ public class NodeProvisionJobWorker {
         this.subscriptionMapper = subscriptionMapper;
         this.orderService = orderService;
         this.userMapper = userMapper;
+    }
+
+    @Transactional
+    public boolean acquireUserLease(Long userId, String owner, String token) {
+        if (userId == null) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        jobMapper.ensureUserCoordinationRow(userId);
+        return jobMapper.acquireUserCoordinatorLease(userId, owner, token, now.plusMinutes(10), now) == 1;
+    }
+
+    @Transactional
+    public boolean renewUserLease(Long userId, String token) {
+        if (userId == null || token == null) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return jobMapper.renewUserCoordinatorLease(userId, token, now.plusMinutes(10), now) == 1;
+    }
+
+    @Transactional
+    public void releaseUserLease(Long userId, String token) {
+        if (userId == null || token == null) {
+            return;
+        }
+        jobMapper.releaseUserCoordinatorLease(userId, token);
+    }
+
+    public boolean isUserEnabled(Long userId) {
+        UserEntity user = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
+                .eq(UserEntity::getId, userId));
+        return user != null && "ENABLED".equals(user.getStatus());
+    }
+
+    public boolean hasActiveProvisionJob(Long userId, Long productId) {
+        if (userId == null || productId == null) {
+            return false;
+        }
+        Long count = jobMapper.selectCount(new LambdaQueryWrapper<NodeProvisionJobEntity>()
+                .eq(NodeProvisionJobEntity::getUserId, userId)
+                .eq(NodeProvisionJobEntity::getProductId, productId)
+                .in(NodeProvisionJobEntity::getStatus, List.of("PENDING", "RETRY", "RUNNING")));
+        return count != null && count > 0;
     }
 
     @Transactional
@@ -87,6 +131,19 @@ public class NodeProvisionJobWorker {
     }
 
     @Transactional
+    public boolean saveRemoteIntent(Long jobId, String token, String clientName) {
+        LocalDateTime now = LocalDateTime.now();
+        return jobMapper.update(null, new LambdaUpdateWrapper<NodeProvisionJobEntity>()
+                .eq(NodeProvisionJobEntity::getId, jobId)
+                .eq(NodeProvisionJobEntity::getStatus, "RUNNING")
+                .eq(NodeProvisionJobEntity::getLeaseToken, token)
+                .gt(NodeProvisionJobEntity::getLeaseUntil, now)
+                .set(NodeProvisionJobEntity::getRemoteClientName, clientName)
+                .set(NodeProvisionJobEntity::getPublicationStatus, "PROVISIONING_REMOTE")
+                .set(NodeProvisionJobEntity::getUpdatedAt, now)) == 1;
+    }
+
+    @Transactional
     public boolean saveRemoteClient(Long jobId, String token, TwoSUiClientAdapter.RemoteClient remote) {
         LocalDateTime now = LocalDateTime.now();
         return jobMapper.update(null, new LambdaUpdateWrapper<NodeProvisionJobEntity>()
@@ -111,6 +168,41 @@ public class NodeProvisionJobWorker {
                 .eq(NodeProvisionJobEntity::getLeaseToken, token)
                 .gt(NodeProvisionJobEntity::getLeaseUntil, now)
                 .set(NodeProvisionJobEntity::getPublicationStatus, "REMOTE_DISABLED")
+                .set(NodeProvisionJobEntity::getSubscriptionUrl, null)
+                .set(NodeProvisionJobEntity::getPublicationVersion, null)
+                .set(NodeProvisionJobEntity::getRemoteClientId, null)
+                .set(NodeProvisionJobEntity::getRemoteLinksJson, null)
+                .set(NodeProvisionJobEntity::getRemotePrimaryUri, null)
+                .set(NodeProvisionJobEntity::getUpdatedAt, now)) == 1;
+    }
+
+    @Transactional
+    public boolean markCompensating(Long jobId, String token) {
+        LocalDateTime now = LocalDateTime.now();
+        return jobMapper.update(null, new LambdaUpdateWrapper<NodeProvisionJobEntity>()
+                .eq(NodeProvisionJobEntity::getId, jobId)
+                .eq(NodeProvisionJobEntity::getStatus, "RUNNING")
+                .eq(NodeProvisionJobEntity::getLeaseToken, token)
+                .gt(NodeProvisionJobEntity::getLeaseUntil, now)
+                .set(NodeProvisionJobEntity::getPublicationStatus, "COMPENSATING")
+                .set(NodeProvisionJobEntity::getUpdatedAt, now)) == 1;
+    }
+
+    @Transactional
+    public boolean markCompensated(Long jobId, String token) {
+        LocalDateTime now = LocalDateTime.now();
+        return jobMapper.update(null, new LambdaUpdateWrapper<NodeProvisionJobEntity>()
+                .eq(NodeProvisionJobEntity::getId, jobId)
+                .eq(NodeProvisionJobEntity::getStatus, "RUNNING")
+                .eq(NodeProvisionJobEntity::getLeaseToken, token)
+                .gt(NodeProvisionJobEntity::getLeaseUntil, now)
+                .set(NodeProvisionJobEntity::getPublicationStatus, "COMPENSATED")
+                .set(NodeProvisionJobEntity::getSubscriptionUrl, null)
+                .set(NodeProvisionJobEntity::getPublicationVersion, null)
+                .set(NodeProvisionJobEntity::getRemoteClientId, null)
+                .set(NodeProvisionJobEntity::getRemoteLinksJson, null)
+                .set(NodeProvisionJobEntity::getRemotePrimaryUri, null)
+                .set(NodeProvisionJobEntity::getTargetExpiresAt, null)
                 .set(NodeProvisionJobEntity::getUpdatedAt, now)) == 1;
     }
 
@@ -125,6 +217,20 @@ public class NodeProvisionJobWorker {
                 .set(NodeProvisionJobEntity::getSubscriptionUrl, subscriptionUrl)
                 .set(NodeProvisionJobEntity::getPublicationStatus, "PUBLISHED")
                 .set(NodeProvisionJobEntity::getUpdatedAt, now)) == 1;
+    }
+
+    @Transactional
+    public void updateActiveSubscriptionUrl(Long userId, String subscriptionUrl) {
+        if (userId == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        subscriptionMapper.update(null, new LambdaUpdateWrapper<NodeSubscriptionEntity>()
+                .eq(NodeSubscriptionEntity::getUserId, userId)
+                .eq(NodeSubscriptionEntity::getStatus, "ACTIVE")
+                .gt(NodeSubscriptionEntity::getExpiresAt, now)
+                .set(NodeSubscriptionEntity::getSubscriptionUrl, subscriptionUrl)
+                .set(NodeSubscriptionEntity::getUpdatedAt, now));
     }
 
     @Transactional
@@ -214,7 +320,13 @@ public class NodeProvisionJobWorker {
         }
         NodeSubscriptionEntity existing = subscriptionMapper.selectOne(new LambdaQueryWrapper<NodeSubscriptionEntity>()
                 .eq(NodeSubscriptionEntity::getUserId, userId)
-                .eq(NodeSubscriptionEntity::getProductId, productId));
+                .eq(NodeSubscriptionEntity::getProductId, productId)
+                .last("FOR UPDATE"));
+        if (existing != null && existing.getExpiresAt() != null && !expiresAt.isAfter(existing.getExpiresAt())) {
+            throw new IllegalStateException("node subscription expiry advanced concurrently; recomputation required");
+        }
+        long nextVersion = (existing == null || existing.getEntitlementVersion() == null ? 0L
+                : existing.getEntitlementVersion()) + 1L;
         NodeSubscriptionEntity target = existing == null ? new NodeSubscriptionEntity() : existing;
         target.setUserId(userId);
         target.setProductId(productId);
@@ -231,6 +343,7 @@ public class NodeProvisionJobWorker {
         target.setSubscriptionUrl(remote.primaryUri());
         target.setClashConfig(remote.linksJson());
         target.setStatus("ACTIVE");
+        target.setEntitlementVersion(nextVersion);
         target.setLastError(null);
         target.setUpdatedAt(now);
         if (existing == null) {
@@ -239,12 +352,20 @@ public class NodeProvisionJobWorker {
         } else {
             subscriptionMapper.updateById(target);
         }
+        subscriptionMapper.update(null, new LambdaUpdateWrapper<NodeSubscriptionEntity>()
+                .eq(NodeSubscriptionEntity::getUserId, userId)
+                .eq(NodeSubscriptionEntity::getStatus, "ACTIVE")
+                .gt(NodeSubscriptionEntity::getExpiresAt, now)
+                .ne(NodeSubscriptionEntity::getProductId, productId)
+                .set(NodeSubscriptionEntity::getSubscriptionUrl, remote.primaryUri())
+                .set(NodeSubscriptionEntity::getUpdatedAt, now));
         int completed = jobMapper.update(null, new LambdaUpdateWrapper<NodeProvisionJobEntity>()
                 .eq(NodeProvisionJobEntity::getId, jobId)
                 .eq(NodeProvisionJobEntity::getStatus, "RUNNING")
                 .eq(NodeProvisionJobEntity::getLeaseToken, leaseToken)
                 .gt(NodeProvisionJobEntity::getLeaseUntil, now)
                 .set(NodeProvisionJobEntity::getStatus, "SUCCESS")
+                .set(NodeProvisionJobEntity::getPublicationStatus, "PERSISTED")
                 .set(NodeProvisionJobEntity::getLastError, null)
                 .set(NodeProvisionJobEntity::getTargetExpiresAt, expiresAt)
                 .set(NodeProvisionJobEntity::getEntitlementApplied, true)
@@ -255,6 +376,7 @@ public class NodeProvisionJobWorker {
         if (completed != 1) {
             throw new IllegalStateException("node provision lease was replaced before persistence");
         }
+        jobMapper.bumpEntitlementRevision(userId);
         orderService.markDelivered(orderId, "DELIVERED");
     }
 
@@ -268,10 +390,12 @@ public class NodeProvisionJobWorker {
         if (job == null || "SUCCESS".equals(job.getStatus())) {
             return;
         }
+        boolean compensating = "COMPENSATING".equals(job.getPublicationStatus());
         int attempts = job.getAttempts() == null ? 0 : job.getAttempts();
-        attempts++;
+        attempts = compensating ? Math.min(MAX_ATTEMPTS, attempts + 1) : attempts + 1;
+        String nextStatus = !compensating && attempts >= MAX_ATTEMPTS ? "FAILED" : "RETRY";
         job.setAttempts(attempts);
-        job.setStatus(attempts >= MAX_ATTEMPTS ? "FAILED" : "RETRY");
+        job.setStatus(nextStatus);
         job.setNextRunAt(LocalDateTime.now().plusSeconds(Math.min(300, attempts * 30L)));
         String message = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
         job.setLastError(message.substring(0, Math.min(message.length(), 500)));
@@ -288,7 +412,7 @@ public class NodeProvisionJobWorker {
                 .set(NodeProvisionJobEntity::getLeaseToken, null)
                 .set(NodeProvisionJobEntity::getLeaseUntil, null)
                 .set(NodeProvisionJobEntity::getUpdatedAt, LocalDateTime.now()));
-        if (changed == 1 && attempts >= MAX_ATTEMPTS) {
+        if (changed == 1 && !compensating && attempts >= MAX_ATTEMPTS) {
             OrderEntity order = orderService.require(job.getOrderId());
             orderService.markDelivered(order.getId(), "FAILED");
         }
@@ -296,12 +420,33 @@ public class NodeProvisionJobWorker {
 
     @Transactional
     public void markExpired(Long subscriptionId) {
-        subscriptionMapper.update(null, new LambdaUpdateWrapper<NodeSubscriptionEntity>()
+        markExpired(subscriptionId, null, null, null, null);
+    }
+
+    @Transactional
+    public boolean markExpired(
+            Long subscriptionId,
+            Long userId,
+            LocalDateTime expectedExpiresAt,
+            Long expectedLastOrderId,
+            Long expectedEntitlementVersion) {
+        LocalDateTime now = LocalDateTime.now();
+        long nextVersion = (expectedEntitlementVersion == null ? 0L : expectedEntitlementVersion) + 1L;
+        int changed = subscriptionMapper.update(null, new LambdaUpdateWrapper<NodeSubscriptionEntity>()
                 .eq(NodeSubscriptionEntity::getId, subscriptionId)
                 .eq(NodeSubscriptionEntity::getStatus, "ACTIVE")
+                .eq(expectedExpiresAt != null, NodeSubscriptionEntity::getExpiresAt, expectedExpiresAt)
+                .eq(expectedLastOrderId != null, NodeSubscriptionEntity::getLastOrderId, expectedLastOrderId)
+                .eq(expectedEntitlementVersion != null, NodeSubscriptionEntity::getEntitlementVersion,
+                        expectedEntitlementVersion)
                 .set(NodeSubscriptionEntity::getStatus, "EXPIRED")
+                .set(NodeSubscriptionEntity::getEntitlementVersion, nextVersion)
                 .set(NodeSubscriptionEntity::getLastError, null)
-                .set(NodeSubscriptionEntity::getUpdatedAt, LocalDateTime.now()));
+                .set(NodeSubscriptionEntity::getUpdatedAt, now));
+        if (changed == 1 && userId != null) {
+            jobMapper.bumpEntitlementRevision(userId);
+        }
+        return changed == 1;
     }
 
     @Transactional

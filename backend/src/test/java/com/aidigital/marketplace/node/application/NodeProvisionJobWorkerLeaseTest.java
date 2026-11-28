@@ -100,4 +100,48 @@ class NodeProvisionJobWorkerLeaseTest {
                 .hasMessageContaining("user is disabled");
         verify(subscriptionMapper, never()).insert(any(NodeSubscriptionEntity.class));
     }
+
+    @Test
+    void markRemoteClientDisabledClearsRevokedSubscriptionUrlAndVersion() {
+        when(jobMapper.update(isNull(), any())).thenReturn(1);
+        assertThat(worker().markRemoteClientDisabled(7L, "lease-token")).isTrue();
+        ArgumentCaptor<LambdaUpdateWrapper<NodeProvisionJobEntity>> update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(jobMapper).update(isNull(), update.capture());
+        assertThat(update.getValue().getSqlSet())
+                .contains("publication_status", "subscription_url", "publication_version", "remote_client_id");
+    }
+
+    @Test
+    void compensatingFailureRemainsRetryableWithoutMarkingOrderFailed() {
+        NodeProvisionJobEntity job = new NodeProvisionJobEntity();
+        job.setId(7L);
+        job.setOrderId(9L);
+        job.setStatus("RUNNING");
+        job.setPublicationStatus("COMPENSATING");
+        job.setLeaseToken("lease-token");
+        job.setAttempts(5);
+        when(jobMapper.selectOne(any())).thenReturn(job);
+        when(jobMapper.update(isNull(), any())).thenReturn(1);
+
+        worker().fail(7L, "lease-token", new IllegalStateException("gateway timeout"));
+
+        assertThat(job.getStatus()).isEqualTo("RETRY");
+        assertThat(job.getAttempts()).isEqualTo(5);
+        verify(orderService, never()).markDelivered(any(), any());
+    }
+
+    @Test
+    void markExpiredChecksExpiryOrderAndEntitlementVersionBeforeBump() {
+        LocalDateTime expectedExpiry = LocalDateTime.of(2026, 1, 1, 0, 0);
+        when(subscriptionMapper.update(isNull(), any())).thenReturn(1);
+
+        boolean marked = worker().markExpired(4L, 3L, expectedExpiry, 10L, 2L);
+
+        assertThat(marked).isTrue();
+        ArgumentCaptor<LambdaUpdateWrapper<NodeSubscriptionEntity>> update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(subscriptionMapper).update(isNull(), update.capture());
+        assertThat(update.getValue().getSqlSegment())
+                .contains("expires_at", "last_order_id", "entitlement_version");
+        verify(jobMapper).bumpEntitlementRevision(3L);
+    }
 }

@@ -93,6 +93,9 @@ class NodeProvisioningServiceTest {
         lenient().when(jobMapper.selectList(any())).thenReturn(java.util.List.of());
         lenient().when(jobMapper.incrementPublicationVersion(anyLong(), anyLong())).thenReturn(1);
         lenient().when(jobMapper.getIncrementedPublicationVersion()).thenReturn(1L);
+        lenient().when(jobMapper.acquireUserCoordinatorLease(anyLong(), any(), any(), any(), any())).thenReturn(1);
+        lenient().when(jobMapper.renewUserCoordinatorLease(anyLong(), any(), any(), any())).thenReturn(1);
+        lenient().when(jobMapper.releaseUserCoordinatorLease(anyLong(), any())).thenReturn(1);
         nodeProvisioningService = new NodeProvisioningService(
                 subscriptionMapper, jobMapper, orderItemMapper, orderService, adapter, worker, userQueryService,
                 subscriptionGatewayClient, subscriptionLifecycleGateway);
@@ -442,6 +445,7 @@ class NodeProvisioningServiceTest {
         expired.setApiBaseUrl("https://old-panel.example");
         expired.setWebPath("/old/");
         when(subscriptionMapper.selectList(any())).thenReturn(java.util.List.of(expired));
+        when(subscriptionMapper.selectById(4L)).thenReturn(expired);
         when(subscriptionMapper.update(isNull(), any())).thenReturn(1);
 
         nodeProvisioningService.expireSubscriptions();
@@ -456,6 +460,7 @@ class NodeProvisioningServiceTest {
     void expireSubscriptionsFailsClosedWithoutControlPlaneSnapshot() {
         NodeSubscriptionEntity expired = expiredSub();
         when(subscriptionMapper.selectList(any())).thenReturn(java.util.List.of(expired));
+        when(subscriptionMapper.selectById(4L)).thenReturn(expired);
         when(subscriptionMapper.update(isNull(), any())).thenReturn(1);
 
         nodeProvisioningService.expireSubscriptions();
@@ -470,6 +475,7 @@ class NodeProvisioningServiceTest {
         expired.setApiBaseUrl("https://old-panel.example");
         expired.setWebPath("/old/");
         when(subscriptionMapper.selectList(any())).thenReturn(java.util.List.of(expired));
+        when(subscriptionMapper.selectById(4L)).thenReturn(expired);
         org.mockito.Mockito.doThrow(new TwoSUiClientAdapter.NodeProviderException("down"))
                 .when(adapter).disable(any(), any());
         when(subscriptionMapper.update(isNull(), any())).thenReturn(1);
@@ -504,7 +510,10 @@ class NodeProvisioningServiceTest {
     private static NodeSubscriptionEntity expiredSub() {
         NodeSubscriptionEntity expired = new NodeSubscriptionEntity();
         expired.setId(4L);
+        expired.setUserId(3L);
         expired.setProductId(7L);
+        expired.setLastOrderId(10L);
+        expired.setEntitlementVersion(1L);
         expired.setStatus("ACTIVE");
         expired.setExpiresAt(LocalDateTime.now().minusHours(1));
         return expired;

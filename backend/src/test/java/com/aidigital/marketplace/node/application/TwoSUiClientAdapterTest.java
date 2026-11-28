@@ -185,6 +185,23 @@ class TwoSUiClientAdapterTest {
     }
 
     @Test
+    void disableFallsBackToFindByNameWhenProviderClientIdMissing() throws Exception {
+        FakePanel panel = startPanel();
+        ObjectNode existing = objectMapper.createObjectNode();
+        existing.put("id", 12);
+        existing.put("name", "market-u9-p4");
+        existing.put("enable", true);
+        panel.clients.put(12L, existing);
+
+        NodeSubscriptionEntity orphan = new NodeSubscriptionEntity();
+        orphan.setClientName("market-u9-p4");
+        adapter(properties(true, "test-token")).disable(plan(panel.baseUrl()), orphan);
+
+        assertThat(panel.clients.get(12L).path("enable").asBoolean()).isFalse();
+        assertThat(panel.savedActions).containsExactly("edit");
+    }
+
+    @Test
     void saveFailureIsSurfaced() throws Exception {
         FakePanel panel = startPanel();
         panel.saveSuccess = false;

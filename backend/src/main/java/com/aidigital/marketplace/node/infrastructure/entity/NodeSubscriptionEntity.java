@@ -25,6 +25,7 @@ public class NodeSubscriptionEntity {
     private String subscriptionUrl;
     private String clashConfig;
     private String status;
+    private Long entitlementVersion;
     private String lastError;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -61,6 +62,8 @@ public class NodeSubscriptionEntity {
     public void setClashConfig(String clashConfig) { this.clashConfig = clashConfig; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+    public Long getEntitlementVersion() { return entitlementVersion; }
+    public void setEntitlementVersion(Long entitlementVersion) { this.entitlementVersion = entitlementVersion; }
     public String getLastError() { return lastError; }
     public void setLastError(String lastError) { this.lastError = lastError; }
     public LocalDateTime getCreatedAt() { return createdAt; }

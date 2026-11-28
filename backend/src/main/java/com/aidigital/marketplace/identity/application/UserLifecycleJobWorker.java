@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.aidigital.marketplace.identity.infrastructure.entity.UserLifecycleJobEntity;
 import com.aidigital.marketplace.identity.infrastructure.mapper.UserLifecycleJobMapper;
+import com.aidigital.marketplace.node.infrastructure.entity.NodeProvisionJobEntity;
 import com.aidigital.marketplace.node.infrastructure.entity.NodeSubscriptionEntity;
 import com.aidigital.marketplace.node.infrastructure.mapper.NodeProvisionJobMapper;
 import com.aidigital.marketplace.node.infrastructure.mapper.NodeSubscriptionMapper;
@@ -31,6 +32,38 @@ public class UserLifecycleJobWorker {
         this.jobMapper = jobMapper;
         this.subscriptionMapper = subscriptionMapper;
         this.publicationVersions = publicationVersions;
+    }
+
+    @Transactional
+    public boolean acquireUserLease(Long userId, String owner, String token) {
+        if (userId == null) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        publicationVersions.ensureUserCoordinationRow(userId);
+        return publicationVersions.acquireUserCoordinatorLease(userId, owner, token, now.plusMinutes(10), now) == 1;
+    }
+
+    @Transactional
+    public boolean renewUserLease(Long userId, String token) {
+        if (userId == null || token == null) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return publicationVersions.renewUserCoordinatorLease(userId, token, now.plusMinutes(10), now) == 1;
+    }
+
+    @Transactional
+    public void releaseUserLease(Long userId, String token) {
+        if (userId == null || token == null) {
+            return;
+        }
+        publicationVersions.releaseUserCoordinatorLease(userId, token);
+    }
+
+    public long currentEntitlementRevision(Long userId) {
+        Long rev = publicationVersions.getEntitlementRevision(userId);
+        return rev == null ? 0L : rev;
     }
 
     @Transactional
@@ -139,6 +172,16 @@ public class UserLifecycleJobWorker {
 
     @Transactional
     public boolean finish(Long jobId, String token, long desiredVersion, String subscriptionUrl) {
+        return finish(jobId, token, desiredVersion, subscriptionUrl, null);
+    }
+
+    @Transactional
+    public boolean finish(
+            Long jobId,
+            String token,
+            long desiredVersion,
+            String subscriptionUrl,
+            Long expectedEntitlementRevision) {
         LocalDateTime now = LocalDateTime.now();
         UserLifecycleJobEntity job = jobMapper.selectOne(new LambdaQueryWrapper<UserLifecycleJobEntity>()
                 .eq(UserLifecycleJobEntity::getId, jobId)
@@ -150,10 +193,22 @@ public class UserLifecycleJobWorker {
         if (job == null) {
             return false;
         }
-        subscriptionMapper.update(null, new LambdaUpdateWrapper<NodeSubscriptionEntity>()
+        if (expectedEntitlementRevision != null) {
+            publicationVersions.ensureUserCoordinationRow(job.getUserId());
+            Long lockedRevision = publicationVersions.lockEntitlementRevision(job.getUserId());
+            long currentRevision = lockedRevision == null ? 0L : lockedRevision;
+            if (currentRevision != expectedEntitlementRevision) {
+                return false;
+            }
+        }
+        LambdaUpdateWrapper<NodeSubscriptionEntity> subUpdate = new LambdaUpdateWrapper<NodeSubscriptionEntity>()
                 .eq(NodeSubscriptionEntity::getUserId, job.getUserId())
                 .set(NodeSubscriptionEntity::getSubscriptionUrl, subscriptionUrl)
-                .set(NodeSubscriptionEntity::getUpdatedAt, now));
+                .set(NodeSubscriptionEntity::getUpdatedAt, now);
+        if (subscriptionUrl != null) {
+            subUpdate.eq(NodeSubscriptionEntity::getStatus, "ACTIVE");
+        }
+        subscriptionMapper.update(null, subUpdate);
         int changed = jobMapper.update(null, new LambdaUpdateWrapper<UserLifecycleJobEntity>()
                 .eq(UserLifecycleJobEntity::getId, jobId)
                 .eq(UserLifecycleJobEntity::getStatus, "RUNNING")
@@ -171,6 +226,24 @@ public class UserLifecycleJobWorker {
             throw new IllegalStateException("user lifecycle lease was replaced before persistence");
         }
         return true;
+    }
+
+    @Transactional
+    public void markProvisionJobRemoteDisabled(Long provisionJobId) {
+        if (provisionJobId == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        publicationVersions.update(null, new LambdaUpdateWrapper<NodeProvisionJobEntity>()
+                .eq(NodeProvisionJobEntity::getId, provisionJobId)
+                .ne(NodeProvisionJobEntity::getStatus, "SUCCESS")
+                .set(NodeProvisionJobEntity::getPublicationStatus, "REMOTE_DISABLED")
+                .set(NodeProvisionJobEntity::getSubscriptionUrl, null)
+                .set(NodeProvisionJobEntity::getPublicationVersion, null)
+                .set(NodeProvisionJobEntity::getRemoteClientId, null)
+                .set(NodeProvisionJobEntity::getRemoteLinksJson, null)
+                .set(NodeProvisionJobEntity::getRemotePrimaryUri, null)
+                .set(NodeProvisionJobEntity::getUpdatedAt, now));
     }
 
     @Transactional

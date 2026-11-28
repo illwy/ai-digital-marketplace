@@ -73,4 +73,23 @@ class UserLifecycleJobWorkerTest {
                 .doesNotContain("very-secret-token", "private-uuid", "private-password")
                 .contains("[redacted-url]", "vless://[redacted]", "hy2://[redacted]");
     }
+
+    @Test
+    void finishRejectsStaleEntitlementRevisionWithoutOverwritingSubscription() {
+        UserLifecycleJobEntity job = new UserLifecycleJobEntity();
+        job.setId(9L);
+        job.setUserId(42L);
+        job.setStatus("RUNNING");
+        job.setDesiredVersion(3L);
+        job.setLeaseToken("lease-3");
+        when(jobMapper.selectOne(any())).thenReturn(job);
+        when(publicationVersions.lockEntitlementRevision(42L)).thenReturn(5L);
+
+        boolean finished = worker().finish(
+                9L, "lease-3", 3L, "https://sub.k8izuh.com/s/token-123456789012345678901234567890", 4L);
+
+        assertThat(finished).isFalse();
+        org.mockito.Mockito.verify(subscriptionMapper, org.mockito.Mockito.never()).update(isNull(), any());
+        org.mockito.Mockito.verify(jobMapper, org.mockito.Mockito.never()).update(isNull(), any());
+    }
 }

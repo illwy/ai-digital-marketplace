@@ -115,10 +115,15 @@ public class TwoSUiClientAdapter {
     }
 
     public void disable(NodeProductPlanEntity plan, NodeSubscriptionEntity subscription) {
-        if (subscription.getProviderClientId() == null) {
+        if (subscription == null) {
             return;
         }
-        JsonNode remote = getClient(plan, subscription.getProviderClientId());
+        JsonNode remote = subscription.getProviderClientId() != null
+                ? getClient(plan, subscription.getProviderClientId())
+                : null;
+        if (remote == null && subscription.getClientName() != null && !subscription.getClientName().isBlank()) {
+            remote = findByName(plan, subscription.getClientName());
+        }
         if (remote == null) {
             return;
         }
