@@ -11,6 +11,7 @@ import DeliveryListView from '../views/shop/DeliveryListView.vue'
 import DeliveryDetailView from '../views/shop/DeliveryDetailView.vue'
 import AfterSaleListView from '../views/shop/AfterSaleListView.vue'
 import NodeSubscriptionListView from '../views/shop/NodeSubscriptionListView.vue'
+import GenerationStudioView from '../views/shop/GenerationStudioView.vue'
 import LoginView from '../views/auth/LoginView.vue'
 import RegisterView from '../views/auth/RegisterView.vue'
 import DashboardView from '../views/admin/DashboardView.vue'
@@ -23,6 +24,8 @@ import DeliveriesView from '../views/admin/DeliveriesView.vue'
 import AnnouncementsView from '../views/admin/AnnouncementsView.vue'
 import AfterSalesView from '../views/admin/AfterSalesView.vue'
 import NodeSubscriptionsAdminView from '../views/admin/NodeSubscriptionsView.vue'
+import GenerationProvidersView from '../views/admin/GenerationProvidersView.vue'
+import GenerationModelsView from '../views/admin/GenerationModelsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -42,6 +45,7 @@ const router = createRouter({
         { path: 'deliveries/:id', name: 'delivery-detail', component: DeliveryDetailView, meta: { requiresAuth: true } },
         { path: 'after-sales', name: 'after-sales', component: AfterSaleListView, meta: { requiresAuth: true } },
         { path: 'node-subscriptions', name: 'node-subscriptions', component: NodeSubscriptionListView, meta: { requiresAuth: true } },
+        { path: 'studio', name: 'generation-studio', component: GenerationStudioView, meta: { requiresAuth: true } },
       ],
     },
     {
@@ -59,6 +63,8 @@ const router = createRouter({
         { path: 'announcements', name: 'admin-announcements', component: AnnouncementsView },
         { path: 'after-sales', name: 'admin-after-sales', component: AfterSalesView },
         { path: 'node-subscriptions', name: 'admin-node-subscriptions', component: NodeSubscriptionsAdminView },
+        { path: 'generation/providers', name: 'admin-generation-providers', component: GenerationProvidersView },
+        { path: 'generation/models', name: 'admin-generation-models', component: GenerationModelsView },
       ],
     },
   ],

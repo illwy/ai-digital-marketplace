@@ -18,6 +18,8 @@ const menus = [
   { path: '/admin/announcements', label: '公告' },
   { path: '/admin/after-sales', label: '售后' },
   { path: '/admin/node-subscriptions', label: '节点订阅' },
+  { path: '/admin/generation/providers', label: '生图 Provider' },
+  { path: '/admin/generation/models', label: '生图 Model' },
 ]
 
 const active = computed(() => route.path)

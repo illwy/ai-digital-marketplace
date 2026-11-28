@@ -127,6 +127,32 @@ export function nodeSubscriptionStatusLabel(status: string): string {
   return lookup(NODE_SUBSCRIPTION_STATUS_LABELS, status)
 }
 
+const GENERATION_STATUS_LABELS: Record<string, string> = {
+  QUEUED: '排队中',
+  DISPATCHING: '提交中',
+  RUNNING: '生成中',
+  SUCCEEDED: '已完成',
+  FAILED: '失败',
+  CANCELLED: '已取消',
+}
+
+const GENERATION_STATUS_TAGS: Record<string, StatusTagType> = {
+  QUEUED: 'info',
+  DISPATCHING: 'warning',
+  RUNNING: 'warning',
+  SUCCEEDED: 'success',
+  FAILED: 'danger',
+  CANCELLED: 'info',
+}
+
+export function generationStatusLabel(status: string): string {
+  return lookup(GENERATION_STATUS_LABELS, status)
+}
+
+export function generationStatusTagType(status: string): StatusTagType {
+  return lookupTag(GENERATION_STATUS_TAGS, status)
+}
+
 const PRODUCT_STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿',
   ON_SALE: '在售',
