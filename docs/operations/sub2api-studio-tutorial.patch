@@ -1,0 +1,112 @@
+diff --git a/frontend/src/data/__tests__/apiDocs.spec.ts b/frontend/src/data/__tests__/apiDocs.spec.ts
+index 21b9782..cffa215 100644
+--- a/frontend/src/data/__tests__/apiDocs.spec.ts
++++ b/frontend/src/data/__tests__/apiDocs.spec.ts
+@@ -83,6 +83,24 @@ describe('public API documentation', () => {
+     expect(quickLinks).toEqual(expect.arrayContaining(mediaPages))
+   })
+ 
++  it.each([
++    ['zh', 'Studio 工作台'],
++    ['en', 'Studio workspace'],
++  ])('publishes a browsable Studio guide in %s', (locale, title) => {
++    const pages = getApiDocs(locale, 'https://example.test')
++    const studio = resolveDocsPage(pages, 'studio-workspace')
++    expect(studio).toMatchObject({ id: 'studio-workspace', category: 'media', title })
++    expect(studio.sections.map(section => section.id)).toEqual([
++      'open-studio', 'connect-sub2api', 'create-images', 'create-videos', 'view-results', 'billing-and-help',
++    ])
++    const quickLinks = resolveDocsPage(pages, 'quick-start').sections.flatMap(section => section.links ?? [])
++    expect(quickLinks).toContainEqual({ label: title, page: studio.id })
++    expect(studio.sections.flatMap(section => section.links ?? []).flatMap(link => link.href ?? [])).toEqual([
++      'https://www.kizuhlab.club/studio',
++    ])
++    expect(studio.sections.every(section => !section.endpoint && !section.examples)).toBe(true)
++  })
++
+   it('documents both image endpoints, platform gating, and b64_json/url response shapes', () => {
+     const origin = 'http://127.0.0.1:18888'
+     const page = resolveDocsPage(getApiDocs('en', origin), 'image-generation')
+@@ -219,7 +237,7 @@ describe('public API documentation', () => {
+     const origin = 'http://127.0.0.1:18888'
+     for (const locale of ['zh', 'en']) {
+       const media = getApiDocs(locale, origin).filter(page => page.category === 'media')
+-      expect(media).toHaveLength(3)
++      expect(media).toHaveLength(4)
+       const serialized = JSON.stringify(media)
+       expect(serialized).not.toMatch(/\$\s?\d/)
+       expect(serialized).not.toMatch(/sk-[A-Za-z0-9]{8,}/)
+diff --git a/frontend/src/data/__tests__/relayApiDocs.spec.ts b/frontend/src/data/__tests__/relayApiDocs.spec.ts
+index e7126b5..bf0bea8 100644
+--- a/frontend/src/data/__tests__/relayApiDocs.spec.ts
++++ b/frontend/src/data/__tests__/relayApiDocs.spec.ts
+@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
+ import { getRelayApiDocs } from '../relayApiDocs'
+ 
+ describe('deployed relay documentation', () => {
+-  it.each(['en', 'zh'])('preserves all 21 chapters and uses deployed endpoints (%s)', locale => {
++  it.each(['en', 'zh'])('preserves all 22 chapters and uses deployed endpoints (%s)', locale => {
+     const pages = getRelayApiDocs(locale, 'https://relay.example.test')
+-    expect(new Set(pages.map(page => page.id)).size).toBe(21)
++    const pageIds = new Set(pages.map(page => page.id))
++    expect(pageIds.size).toBe(22)
++    expect(pageIds.has('studio-workspace')).toBe(true)
+     for (const page of pages) {
+       const anchors = new Set(page.sections.map(section => section.id))
+       expect(anchors.size).toBe(page.sections.length)
+diff --git a/frontend/src/data/apiDocs.ts b/frontend/src/data/apiDocs.ts
+index 951dcf3..fb3645c 100644
+--- a/frontend/src/data/apiDocs.ts
++++ b/frontend/src/data/apiDocs.ts
+@@ -147,7 +147,11 @@ export function getApiDocs(locale: string, originValue: string): DocsPage[] {
+         { id: 'before-you-start', title: l('开始之前', 'Before you start'), paragraphs: [l('确认密钥已启用、余额或订阅可用，并绑定了支持目标模型的分组。先请求 GET /v1/models 核对精确模型 ID。', 'Confirm that your key is enabled, has available balance or subscription access, and is assigned to a group supporting your model. Check the exact model ID with GET /v1/models first.')], examples: { shell: `export API_KEY="YOUR_API_KEY"\ncurl ${origin}/v1/models -H "Authorization: Bearer $API_KEY"` } },
+         { id: 'first-request', title: l('发送第一条消息', 'Send a message'), examples: requestExamples(origin, '/v1/chat/completions', textRequest) },
+         { id: 'read-response', title: l('读取响应', 'Read the response'), paragraphs: [l('Chat Completions 的文本通常位于 choices[0].message.content。读取 usage 获取上游报告的用量；本站最终扣费以使用记录中的账单为准。', 'Chat Completions text normally appears in choices[0].message.content. usage contains provider-reported consumption; your finalized charge is shown in this site’s usage records.')], examples: { json: JSON.stringify({ id: 'chatcmpl_example', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'Hello!' }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }, null, 2) } },
+-        { id: 'media-generation', title: l('图像与视频生成', 'Image and video generation'), paragraphs: [l('图像生成、Nano Banana 与视频生成使用与聊天不同的入口，并且是否可用取决于密钥绑定的分组平台。按任务继续阅读：图像生成（OpenAI/Grok）、Nano Banana（Gemini 图像模型）与视频生成（Grok/MiniMax 异步任务）。', 'Image generation, Nano Banana, and video generation use endpoints separate from chat, and availability depends on the platform of the group bound to your key. Continue by task: image generation (OpenAI/Grok), Nano Banana (Gemini image models), and video generation (asynchronous Grok/MiniMax jobs).')], links: [
++        { id: 'media-generation', title: l('图像与视频生成', 'Image and video generation'), paragraphs: [
++          l('想在网页上直接生图、编辑图片或制作视频？查看 Studio 工作台教程，无需编写 API 请求。', 'Want to generate images, edit them, or make videos in your browser? Follow the Studio workspace guide without writing API requests.'),
++          l('如果你在开发应用，图像生成、Nano Banana 与视频生成使用与聊天不同的 API 入口，可用性取决于密钥绑定的分组平台。', 'If you are building an app, image generation, Nano Banana, and video generation use endpoints separate from chat. Availability depends on the platform of the group bound to your key.'),
++        ], links: [
++          { label: l('Studio 工作台', 'Studio workspace'), page: 'studio-workspace' },
+           { label: l('图像生成', 'Image generation'), page: 'image-generation' },
+           { label: l('Nano Banana 图像模型', 'Nano Banana image models'), page: 'nano-banana' },
+           { label: l('视频生成', 'Video generation'), page: 'video-generation' },
+@@ -195,6 +199,38 @@ export function getApiDocs(locale: string, originValue: string): DocsPage[] {
+         ] },
+       ],
+     },
++    {
++      id: 'studio-workspace', category: 'media', title: l('Studio 工作台', 'Studio workspace'),
++      description: l('用自己的 Sub2API Key，在网页上生图、编辑参考图或生成视频，无需写代码。', 'Use your own Sub2API key to generate images, edit reference images, or create videos in your browser. No code required.'),
++      sections: [
++        { id: 'open-studio', title: l('打开工作台', 'Open the workspace'), paragraphs: [
++          l('打开下方链接并登录钥市。准备一个已启用的 Sub2API Key，其绑定的分组需要支持目标模型。没有 Key 时，可在 Sub2API 控制台的「API 密钥」中创建。', 'Open the link below and sign in to KizuhLab. You need an enabled Sub2API key assigned to a group that supports your target model. If you do not have one, create it under API Keys in your Sub2API console.'),
++        ], links: [
++          { label: l('打开 Studio 工作台', 'Open Studio'), href: 'https://www.kizuhlab.club/studio' },
++          { label: l('密钥与鉴权', 'Keys and authentication'), page: 'authentication' },
++        ] },
++        { id: 'connect-sub2api', title: l('连接并探测模型', 'Connect and discover models'), paragraphs: [
++          l('在 Studio 打开「Sub2API 连接」，填写连接名称、Sub2API 地址和 API Key。Sub2API 地址应是签发该 Key 的网关地址；可填写 HTTPS 站点根地址或以 /v1 结尾的基础地址，不要填具体接口路径。', 'In Studio, open Sub2API connection (Sub2API 连接) and enter a connection name, the Sub2API URL, and your API key. Use the HTTPS gateway that issued the key: enter its base URL with or without /v1, not a specific endpoint.'),
++          l('点击「连接并探测模型」。探测只读取模型列表，不会提交生图或视频任务。工作台显示的模型取决于 Key 的分组权限与 Studio 支持的能力。请勿在提示词或截图中分享密钥。', 'Click Connect and discover models (连接并探测模型). Discovery only reads the model list; it does not submit image or video jobs. The models shown depend on your key’s group permissions and what Studio supports. Do not share your key in prompts or screenshots.'),
++        ] },
++        { id: 'create-images', title: l('生成或编辑图片', 'Generate or edit an image'), paragraphs: [
++          l('选择「图片创作」，选一个可用模型，填写提示词。可以从一句话开始，例如：一只红熊猫坐在雨后的窗边，暖色水彩插画。不添加参考图时，点击「立即生成图片」。', 'Select Image creation (图片创作), pick an available model, and write a prompt. For example: A red panda by a window after the rain, in warm watercolor. With no reference image, click Generate image (立即生成图片).'),
++          l('想改一张已有图片时，选择支持编辑的模型，上传参考图，并写清要改什么、要保留什么。确认页面显示的选项后，点击「开始图像编辑」。', 'To change an existing image, select a model that supports editing, upload a reference image, and describe what to change and what to keep. Review the options shown, then click Start image editing (开始图像编辑).'),
++        ] },
++        { id: 'create-videos', title: l('生成视频', 'Generate a video'), paragraphs: [
++          l('选择「视频创作」和可用的视频模型，用提示词描述主体、动作和镜头。按页面选项设置时长、比例或清晰度。如果模型支持使用参考图，可以上传图片；某些模型必须提供图片。点击页面上的生成按钮提交。', 'Select Video creation (视频创作) and an available video model. Describe the subject, action, and camera movement. Set duration, aspect ratio, or resolution where offered. Upload a reference image if the model supports it; some models require an image. Click the generate button to submit.'),
++        ] },
++        { id: 'view-results', title: l('查看任务与下载', 'Check jobs and download results'), paragraphs: [
++          l('在创作记录中查看排队、生成中、完成或失败状态。视频可能需要更久；任务还在进行时不必重复提交。完成后可打开预览，有下载按钮时建议及时保存。失败时先查看任务提示再决定是否重试。', 'Check the creation history for queued, running, completed, or failed jobs. Video can take longer; do not resubmit while the original job is running. Open the preview when it finishes, and save a copy promptly if a download button is available. If a job fails, read its message before retrying.'),
++        ] },
++        { id: 'billing-and-help', title: l('费用与常见问题', 'Billing and troubleshooting'), paragraphs: [
++          l('生成费用由你连接的上游服务结算，不扣商城钱包。实际费用以该服务的价格与用量记录为准；重试会提交新任务，先核对原任务和用量记录。', 'Your connected provider bills for generation; your store wallet is not charged. Check that provider’s pricing and usage records for actual charges. Retrying submits a new job, so check the original job and usage first.'),
++          l('连接失败时，核对地址和 Key 是否来自同一网关、Key 是否仍启用。探测后没有目标模型时，检查 Key 的分组权限，再回到连接面板点击「重新探测」。能看到模型但无法提交时，也要检查余额或额度、模型支持的参数和参考图要求。', 'If the connection fails, verify that the URL and key are from the same gateway and the key is still enabled. If the model is missing after discovery, check group access and run Discover again (重新探测) in the connection panel. If the model is listed but the job will not submit, also check your balance or quota, supported settings, and reference-image requirements.'),
++        ], links: [
++          { label: l('模型与价格', 'Models and pricing'), page: 'models' },
++        ] },
++      ],
++    },
+     {
+       id: 'image-generation', category: 'media', title: l('图像生成', 'Image generation'),
+       description: l('通过 OpenAI 兼容的 Images 接口生成与编辑图片，并区分 OpenAI 与 Grok 分组的模型、响应和限制。', 'Generate and edit images through the OpenAI-compatible Images API, including the model, response, and limit differences between OpenAI and Grok groups.'),
